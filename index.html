@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Sicherheit: Die App darf nur Dateien vom eigenen Speicherort laden und keine Verbindungen zu fremden Servern aufbauen. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Dienstplan">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/app.css">
+  <title>Dienstplan</title>
+</head>
+<body>
+  <header class="top">
+    <button class="icon-btn" id="btn-settings" aria-label="Einstellungen">⚙︎</button>
+    <div class="month-nav">
+      <button class="icon-btn" id="btn-prev" aria-label="Vorheriger Monat">‹</button>
+      <h1 id="month-title">Dienstplan</h1>
+      <button class="icon-btn" id="btn-next" aria-label="Nächster Monat">›</button>
+    </div>
+    <button class="icon-btn" id="btn-add" aria-label="Hinzufügen">＋</button>
+  </header>
+
+  <main id="main">
+    <section id="empty" class="card empty" hidden>
+      <h2>Noch kein Dienstplan</h2>
+      <p>Speichere das Dienstplan-PDF in der Dateien-App und importiere es hier. Eigene Termine kannst du über <b>＋</b> jederzeit eintragen.</p>
+      <p class="muted">Das PDF wird nur hier auf dem iPhone ausgelesen. Es wird nichts übertragen.</p>
+      <label class="btn primary">PDF auswählen<input type="file" class="file-alt" accept="application/pdf,.pdf" hidden></label>
+    </section>
+
+    <section id="calendar">
+      <div class="weekdays"><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span class="we">Sa</span><span class="we">So</span></div>
+      <div class="grid" id="grid"></div>
+      <div class="card summary" id="summary"></div>
+      <div class="legend" id="legend"></div>
+    </section>
+  </main>
+
+  <div class="backdrop" id="backdrop" hidden></div>
+  <section class="sheet" id="sheet" hidden aria-modal="true" role="dialog">
+    <div class="sheet-handle"></div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </section>
+
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

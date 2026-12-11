@@ -1,0 +1,209 @@
+// Dienstplan-Parser: liest die Tabellenstruktur aus den Textpositionen eines PDFs.
+// Läuft komplett lokal; bekommt nur Textstücke mit Koordinaten (y wächst nach unten).
+
+const WEEKDAY_RE = /^(Mo|Di|Mi|Do|Fr|Sa|So)\.?$/;
+const WD_INDEX = { So: 0, Mo: 1, Di: 2, Mi: 3, Do: 4, Fr: 5, Sa: 6 };
+const COL3_LABELS = new Set(["JD", "WE Std.", "DA", "Freie Tage", "geplant"]);
+const ROW_LABELS = { "PD": "pd", "MDL": "mdl", "Anm.": "anm", "Anm": "anm" };
+
+const MONTHS = {
+  "jänner": 1, "januar": 1, "jan": 1, "feber": 2, "februar": 2, "feb": 2, "märz": 3, "maerz": 3, "mär": 3,
+  "april": 4, "apr": 4, "mai": 5, "juni": 6, "jun": 6, "juli": 7, "jul": 7, "august": 8, "aug": 8,
+  "september": 9, "sep": 9, "sept": 9, "oktober": 10, "okt": 10, "november": 11, "nov": 11, "dezember": 12, "dez": 12,
+};
+
+const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+const cx = (it) => it.x + it.w / 2;
+
+function groupRows(items) {
+  const tol = Math.max(2, median(items.map((i) => i.h || 6)) * 0.6);
+  const sorted = [...items].sort((a, b) => a.y - b.y);
+  const rows = [];
+  for (const it of sorted) {
+    const r = rows[rows.length - 1];
+    if (r && Math.abs(r.y - it.y) <= tol) { r.items.push(it); }
+    else rows.push({ y: it.y, items: [it] });
+  }
+  rows.forEach((r) => r.items.sort((a, b) => a.x - b.x));
+  return rows;
+}
+
+// Textstücke einer Zelle zusammensetzen (pdf.js liefert manchmal Einzelteile)
+function joinItems(items) {
+  let out = "", prevEnd = null;
+  for (const it of items) {
+    if (prevEnd !== null && it.x - prevEnd > 1.2 && !out.endsWith(" ")) out += " ";
+    out += it.s; prevEnd = it.x + it.w;
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * pages: [{ items: [{s, x, y, w, h}] }]
+ * Ergebnis: { people: [{name, rank, cols: {colIndex: {pd, mdl, anm}}}], weekdays: [0..6 je Spalte], monthGuess }
+ */
+export function parsePages(pages) {
+  const people = [];
+  let weekdays = null;
+  const allText = [];
+
+  for (const page of pages) {
+    const items = page.items.map((i) => ({ ...i, s: (i.s || "").trim() })).filter((i) => i.s);
+    items.forEach((i) => allText.push(i.s));
+    const rows = groupRows(items);
+
+    // x-Beginn der 3. Info-Spalte (Dienstgrad / JD / WE Std. ...) -> trennt Name vom Rest
+    const col3 = items.filter((i) => COL3_LABELS.has(i.s)).map((i) => i.x);
+    const col3Start = col3.length ? Math.min(...col3) - 2 : null;
+
+    let current = null, cols = null;
+    for (const row of rows) {
+      const dayItems = row.items.filter((i) => WEEKDAY_RE.test(i.s));
+      if (dayItems.length >= 7) {
+        // Kopfzeile eines Personen-Blocks
+        const centers = dayItems.map(cx);
+        const colW = median(centers.slice(1).map((c, k) => c - centers[k]));
+        cols = { centers, colW, left: centers[0] - colW / 2 };
+        if (!weekdays) weekdays = dayItems.map((i) => WD_INDEX[i.s.replace(".", "")]);
+        const left = row.items.filter((i) => cx(i) < cols.left);
+        let nameItems, rankItems;
+        if (col3Start !== null) {
+          nameItems = left.filter((i) => cx(i) < col3Start);
+          rankItems = left.filter((i) => cx(i) >= col3Start).slice(0, 1);
+        } else {
+          nameItems = left.slice(0, 2); rankItems = left.slice(2, 3);
+        }
+        const name = nameItems.map((i) => i.s).join(" ").replace(/\s+/g, " ").trim();
+        current = { name: name || `Unbekannt ${people.length + 1}`, rank: rankItems.map((i) => i.s).join(" "), cols: {} };
+        people.push(current);
+        continue;
+      }
+      if (!current || !cols) continue;
+      const left = row.items.filter((i) => cx(i) < cols.left);
+      const label = left.length ? left[left.length - 1].s : "";
+      const kind = ROW_LABELS[label];
+      if (!kind) continue;
+      const byCol = {};
+      for (const it of row.items) {
+        if (cx(it) < cols.left) continue;
+        let best = 0, bd = Infinity;
+        cols.centers.forEach((c, k) => { const d = Math.abs(c - cx(it)); if (d < bd) { bd = d; best = k; } });
+        (byCol[best] ||= []).push(it);
+      }
+      for (const [k, its] of Object.entries(byCol)) {
+        const txt = joinItems(its);
+        if (!txt) continue;
+        (current.cols[k] ||= {})[kind] = txt;
+      }
+    }
+  }
+  return { people, weekdays: weekdays || [], monthGuess: guessMonth(allText.join(" ")) };
+}
+
+export function guessMonth(text) {
+  const t = text.toLowerCase();
+  const m = t.match(/(jänner|januar|feber|februar|märz|maerz|april|mai|juni|juli|august|september|oktober|november|dezember)\s*(20\d\d)/);
+  if (m) return { year: +m[2], month: MONTHS[m[1]] };
+  const n = t.match(/\b(0?[1-9]|1[0-2])\s*[./-]\s*(20\d\d)\b/);
+  if (n) return { year: +n[2], month: +n[1] };
+  return null;
+}
+
+export const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** Ordnet die Spalten echten Daten zu. Der 1. des Monats ist die erste Spalte mit passendem Wochentag. */
+export function columnDates(weekdays, year, month) {
+  const first = new Date(year, month - 1, 1, 12);
+  let idx = weekdays.slice(0, 7).indexOf(first.getDay());
+  if (idx < 0) idx = 0;
+  const dates = weekdays.map((_, k) => { const d = new Date(first); d.setDate(1 + k - idx); return d; });
+  const mismatches = dates.filter((d, k) => d.getDay() !== weekdays[k]).length;
+  return { dates: dates.map(iso), mismatches };
+}
+
+export function buildPlan(parsed, year, month, fileName = "") {
+  const { dates, mismatches } = columnDates(parsed.weekdays, year, month);
+  const people = parsed.people.map((p) => {
+    const days = {};
+    for (const [k, v] of Object.entries(p.cols)) if (dates[k]) days[dates[k]] = v;
+    return { name: p.name, rank: p.rank, days };
+  });
+  return {
+    key: `${year}-${String(month).padStart(2, "0")}`, year, month, fileName,
+    importedAt: new Date().toISOString(), from: dates[0], to: dates[dates.length - 1], mismatches, people,
+  };
+}
+
+// ---- Dienstkürzel ----
+export const SHIFTS = {
+  T:     { label: "Tagdienst", short: "T", from: "06:00", to: "18:00", h: 12, cls: "t", day: true },
+  N:     { label: "Nachtdienst", short: "N", from: "18:00", to: "06:00", h: 12, cls: "n", night: true },
+  TN:    { label: "24-Stunden-Dienst", short: "TN", from: "06:00", to: "06:00", h: 24, cls: "tn", day: true, night: true },
+  INTER: { label: "Inter", short: "INTER", from: "06:00", to: "18:00", h: 12, cls: "inter", day: true },
+  PLANQ: { label: "Planquadrat", short: "PlanQ", from: "18:00", to: "02:00", h: 8, cls: "planq", night: true },
+  WF:    { label: "Wunschfrei erfüllt", short: "–", cls: "wf", off: true },
+  T8:    { label: "Urlaub / NZG (8 h)", short: "U8", h: 8, cls: "u", off: true, credit: true },
+  U:     { label: "Urlaub / NZG", short: "U", cls: "u", off: true },
+};
+
+const BASE = { T: "T", N: "N", TN: "TN", INTER: "INTER", PLANQ: "PLANQ", T8: "T8" };
+
+/** Kürzel aus dem Plan -> {code, notes[], raw}. Zusätze wie "ODE/EE", "SWG 1/2", "SEM" landen in notes. */
+export function normalize(raw) {
+  if (!raw) return null;
+  const s = raw.trim().replace(/\s+/g, " "), u = s.toUpperCase();
+  if (u.replace(/\s/g, "") === "PLANQ") return { code: "PLANQ", notes: [], raw: s };
+  if (/^[-–—]$/.test(u)) return { code: "WF", notes: [], raw: s };
+  if (u === "U/NZG" || u === "U" || u === "NZG") return { code: "U", notes: [], raw: s };
+  if (BASE[u]) return { code: BASE[u], notes: [], raw: s };
+  // Grunddienst mit Zahl, z. B. "T619", "N197", "T 619", "T–619", "T.619", "T619a", "N197/1 SEM"
+  // -> normaler Dienst, Zahl (samt Zusatz) als Anmerkung. Ausnahme: T8 = Urlaub/NZG 8 h
+  const z = s.match(/^(TN|T|N|INTER|PLANQ)[^0-9A-Za-zÄÖÜäöüß]*(\d[^\s,;]*)[\s,;:]*(.*)$/i);
+  if (z && !(z[1].toUpperCase() === "T" && z[2] === "8")) {
+    return { code: BASE[z[1].toUpperCase()], notes: [z[2], z[3].trim()].filter(Boolean), raw: s };
+  }
+  // Grunddienst + Zusatz in einer Zelle, z. B. "T ODE/EE", "N SWG 1/2", "T, SEM"
+  const m = s.match(/^(TN|T8|T|N|INTER|PlanQ)\b[\s,;:/-]*(.+)$/i);
+  if (m && BASE[m[1].toUpperCase()]) return { code: BASE[m[1].toUpperCase()], notes: [m[2].trim()], raw: s };
+  // ODE allein (z. B. "ODE A", "ODE/EE") gilt als Tagdienst mit Zusatz
+  if (u.startsWith("ODE")) return { code: "T", notes: [s], raw: s };
+  if (u.startsWith("INTER")) return { code: "INTER", notes: u === "INTER" ? [] : [s], raw: s };
+  return { code: null, notes: [], raw: s };
+}
+
+/** Alle Einträge einer Person an einem Tag. Anmerkungen aus der Anm.-Zeile hängen am Dienst. */
+export function entriesFor(day) {
+  const out = [];
+  if (!day) return { entries: out, note: null };
+  const pd = normalize(day.pd), mdl = normalize(day.mdl), anm = normalize(day.anm);
+  if (pd) out.push({ ...pd, overtime: false });
+  if (mdl) out.push({ ...mdl, overtime: true });
+  if (anm && anm.code === "U" && !out.some((e) => e.code === "U" || e.code === "T8")) out.push({ ...anm, overtime: false });
+  let note = anm && anm.code !== "U" ? anm.raw : null;
+  if (note) {
+    // An den (ersten) echten Dienst des Tages hängen; sonst bleibt es eine Tagesanmerkung
+    const target = out.find((e) => SHIFTS[e.code] && !SHIFTS[e.code].off) || out.find((e) => !e.code);
+    if (target) { target.notes = [...target.notes, note]; note = null; }
+  }
+  return { entries: out, note };
+}
+
+/** Text-Items einer PDF-Datei mit pdf.js auslesen (Koordinaten in Leserichtung, y nach unten) */
+export async function extractPages(pdfjsLib, data, opts = {}) {
+  const task = pdfjsLib.getDocument({ data, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, ...opts });
+  const doc = await task.promise;
+  const pages = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    const items = tc.items.filter((i) => "str" in i).map((i) => {
+      const t = pdfjsLib.Util.transform(vp.transform, i.transform);
+      const h = Math.hypot(t[2], t[3]) || i.height || 6;
+      return { s: i.str, x: t[4], y: t[5], w: i.width, h };
+    });
+    pages.push({ items });
+  }
+  await task.destroy();
+  return pages;
+}

@@ -1,0 +1,87 @@
+# Dienstplan-App – Anleitung
+
+Offline-Web-App fürs iPhone. Sie liest das Dienstplan-PDF direkt am Gerät aus und zeigt deine Dienste als Monatskalender. Tippst du auf einen Tag, siehst du, wer mit dir im Dienst ist.
+
+## Datenschutz
+
+- Das PDF wird **nur am iPhone** verarbeitet. Es gibt keinen Server und keine Übertragung.
+- Eine Sicherheitsrichtlinie in `index.html` (Content-Security-Policy) blockiert zusätzlich Datenanfragen der Seite an fremde Server. Sie schützt aber **nicht**, wenn jemand den Code selbst verändert, zum Beispiel nach Übernahme deines GitHub-Kontos (siehe Sicherheitsregeln).
+- Gespeichert werden nur erkannte Dienste und Namen, im App-Speicher des iPhones. Das PDF selbst wird nicht aufbewahrt.
+- Beim Hosten (siehe unten) liegt im Internet **nur der Programmcode**, keine Dienstplandaten.
+
+## 1. App einmalig ins Internet stellen (nur der Code)
+
+Das iPhone muss die App-Dateien einmal über eine https-Adresse laden. Danach läuft sie offline.
+
+**GitHub Pages (kostenlos)**
+1. Auf github.com ein Konto anlegen, dann **New repository** wählen, z. B. mit dem Namen `dienstplan` (Public).
+2. **Add file → Upload files** wählen und den **Inhalt** dieses Ordners hineinziehen (index.html, sw.js, Ordner css, js, lib, icons …). Mit **Commit** bestätigen.
+3. Unter **Settings → Pages** bei Source „Deploy from a branch“ wählen, dann Branch `main` und `/ (root)`, und speichern.
+4. Nach etwa einer Minute ist die App erreichbar unter `https://DEINNAME.github.io/dienstplan/`.
+
+## 2. Am iPhone installieren
+
+1. Die Adresse in **Safari** öffnen.
+2. **Teilen → Zum Home-Bildschirm** wählen.
+3. Die App einmal vom Home-Bildschirm starten, solange Internet da ist. Ab dann funktioniert sie auch im Flugmodus.
+
+## 3. Dienstplan importieren
+
+1. Das PDF in der **Dateien-App** speichern (z. B. aus Mail: PDF öffnen, dann „Teilen → In Dateien sichern“).
+2. In der App auf **＋** tippen und das PDF wählen.
+3. Monat prüfen, deinen Namen bei **Ich bin** auswählen und auf **Übernehmen** tippen.
+
+Zum Ausprobieren gibt es `Muster-Dienstplan.pdf` (liegt **neben** dem App-Ordner, nicht darin). Schick es dir z. B. per Mail und speichere es in der Dateien-App.
+
+## Sicherheitsregeln (wichtig)
+
+1. **GitHub-Konto absichern:** starkes, eigenes Passwort und Zwei-Faktor-Anmeldung (Authenticator-App oder Passkey, nicht SMS). Unter Settings → Emails „Keep my email addresses private“ einschalten. Keine weiteren Webseiten-Projekte im selben Konto.
+2. **Konto nie umbenennen oder löschen**, solange die App mit Daten im Einsatz ist. Ein freigewordener Name kann von Fremden registriert werden. Vorher in der App „Alle Daten löschen“ und die App vom Home-Bildschirm entfernen.
+3. **Nie einen echten Dienstplan in den App-Ordner legen** – auch nicht zum Testen. Alles in diesem Ordner landet öffentlich auf GitHub, und GitHub merkt sich auch gelöschte Dateien. Falls es doch passiert: das ganze Repository löschen, nicht nur die Datei.
+4. **Echtes PDF am iPhone unter „Auf meinem iPhone“ speichern** (nicht iCloud Drive) und nach dem Import löschen, auch aus „Downloads“.
+5. iPhone mit Code/Face ID und kurzer automatischer Sperre schützen. Optional: Einstellungen → [dein Name] → iCloud → **Erweiterter Datenschutz** einschalten, dann sind iCloud-Backups Ende-zu-Ende-verschlüsselt.
+6. PC-Backups des iPhones (Apple-Geräte-App/iTunes) nur **verschlüsselt** anlegen.
+
+## Eigene Termine
+
+Termine trägst du über **＋ → Eigener Termin** ein, oder du tippst auf einen Tag und dann auf **„Termin hinzufügen“**.
+- Ein Termin kann ganztägig sein oder eine Uhrzeit haben, und er kann über mehrere Tage gehen.
+- Termine lassen sich wöchentlich, monatlich oder jährlich wiederholen.
+- Du kannst eine Farbe und eine Notiz vergeben.
+- Zum Bearbeiten oder Löschen tippst du auf den Termin in der Tagesansicht.
+
+Termine werden nur am iPhone gespeichert. Ein neu importierter Dienstplan verändert sie nicht.
+
+## Erkannte Kürzel
+
+| Kürzel | Bedeutung | Zeit |
+|---|---|---|
+| T | Tagdienst | 06–18 |
+| ODE / ODE A / ODE/EE (allein) | Tagdienst mit Anmerkung | 06–18 |
+| N | Nachtdienst | 18–06 |
+| TN | 24-Stunden-Dienst | 06–06 |
+| INTER | Inter | 06–18 |
+| PlanQ | Planquadrat | 18–02 |
+| – | Wunschfrei erfüllt | – |
+| T8 | Urlaub/NZG 8 h | – |
+| U/NZG (Anm.-Zeile) | Urlaub/NZG, frei | – |
+| Kürzel in der MDL-Zeile | Überstunden (rot umrandet, mit „+“) | – |
+
+**Dienst mit Zahl** (z. B. T619, N197): wird als normaler Tag- bzw. Nachtdienst geführt, die Zahl steht als Anmerkung darunter. Ausnahme: T8 bleibt Urlaub/NZG 8 h.
+
+**Anmerkungen zum Dienst** (z. B. ODE/EE, SWG 1/2, SEM, Springer, STG): Sie werden unter dem Dienst angezeigt, egal ob sie in der Anm.-Zeile stehen oder mit in der Dienstzelle (z. B. „T ODE/EE“, „N STG“). Steht eine Anmerkung an einem freien Tag, erscheint sie allein.
+
+Unbekannte Kürzel in der PD-Zeile werden grau mit ihrem Originaltext angezeigt.
+
+## Neue Version einspielen
+
+1. Die geänderten Dateien auf GitHub hochladen.
+2. In `sw.js` die Versionsnummer bei `CACHE` erhöhen.
+3. Die App am iPhone zweimal neu starten, solange Internet da ist.
+
+## Aufbau
+
+- `js/parser.js`: erkennt Tabelle, Namen und Kürzel (die eigentliche Logik)
+- `js/app.js`: Kalender, Tagesansicht, Import, Einstellungen
+- `sw.js`: Offline-Speicher der App-Dateien
+- `lib/`: pdf.js von Mozilla (Apache-2.0-Lizenz), lokal eingebunden
