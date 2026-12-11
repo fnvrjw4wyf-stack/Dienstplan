@@ -1,6 +1,6 @@
 import { parsePages, buildPlan, extractPages, entriesFor, SHIFTS, iso } from "./parser.js";
 
-const VERSION = "1.3.1";
+const VERSION = "1.3.3";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const MONTH_NAMES = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
@@ -18,7 +18,9 @@ let events = store.get("events", []); // eigene Termine
 // Persönliche Einstellungen – nur auf diesem Gerät, stehen bewusst NICHT im Code:
 // rankOrder = Dienstgrade in Sortier-Reihenfolge, excludeTags = Kennzeichen, die nicht in den Stand zählen
 let settings = { rankOrder: [], excludeTags: [], ...store.get("settings", {}) };
-const norm = (x) => String(x || "").toLowerCase().replace(/[\s.\-_/]+/g, "");
+// Vergleich ohne Rücksicht auf Groß-/Kleinschreibung, Leerzeichen, Punkte und Striche aller Art
+// (auch geschützte/unsichtbare Leerzeichen und typografische Bindestriche aus PDFs)
+const norm = (x) => String(x || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const now = new Date();
 let view = store.get("view", { y: now.getFullYear(), m: now.getMonth() + 1 });
 let selected = null;
@@ -264,7 +266,7 @@ function colleaguesHtml(plan, ds, myE) {
   // Geprüft wird der Kopfbereich der Person (z. B. Feld neben dem Dienstgrad) und die Einträge des Tages
   const excludedTag = (person, day) => {
     if (!person || !tags.length) return null;
-    const txt = norm([person.info, day?.pd, day?.mdl, day?.anm].join(" "));
+    const txt = norm([person.rank, person.info, day?.pd, day?.mdl, day?.anm].join(" "));
     const i = tags.findIndex((t) => txt.includes(t));
     return i >= 0 ? settings.excludeTags[i] : null;
   };
@@ -291,7 +293,7 @@ function colleaguesHtml(plan, ds, myE) {
   const order = settings.rankOrder.map(norm);
   const rankIdx = (r) => { const i = order.indexOf(norm(r)); return i < 0 ? order.length : i; };
   const rowsFor = (arr) => arr.sort((a, b) => rankIdx(a.p.rank) - rankIdx(b.p.rank) || a.p.name.localeCompare(b.p.name, "de"))
-    .map(({ p, e, tag }) => `<div class="row${p.name === me ? " me" : ""}">${chipHtml(e)}<div class="grow">${esc(p.name)}${p.name === me ? '<span class="badge">Du</span>' : ""}
+    .map(({ p, e, tag }) => `<div class="row tap${p.name === me ? " me" : ""}" data-person="${esc(p.name)}" data-day="${ds}">${chipHtml(e)}<div class="grow">${esc(p.name)}${p.name === me ? '<span class="badge">Du</span>' : ""}
       <div class="sub">${esc([p.rank, tag && !(e.notes || []).includes(tag) ? tag : "", ...(e.notes || [])].filter(Boolean).join(" · "))}</div></div></div>`).join("");
 
   const sorted = [...groups].sort((a, b) => myGroups.has(b.key) - myGroups.has(a.key));
@@ -306,6 +308,28 @@ function colleaguesHtml(plan, ds, myE) {
   if (otherList.length) html += `<h3>Sonstiges</h3><div class="list">${rowsFor(otherList)}</div>`;
   if (offList.length) html += `<h3></h3><details class="list"><summary>Urlaub / frei (${offList.length})</summary>${rowsFor(offList)}</details>`;
   return html;
+}
+
+// Zeigt, was die App für eine Person aus dem Plan gelesen hat (zur Kontrolle)
+function openPersonInfo(name, ds) {
+  const plan = planForDate(ds);
+  const p = plan?.people.find((x) => x.name === name);
+  if (!p) return;
+  const day = p.days[ds] || {};
+  const tags = settings.excludeTags;
+  const txt = norm([p.rank, p.info, day.pd, day.mdl, day.anm].join(" "));
+  const hit = tags.find((t) => norm(t) && txt.includes(norm(t)));
+  const row = (k, v) => `<div class="field"><span>${k}</span><span class="val">${v ? `„${esc(v)}“` : '<span class="muted">leer</span>'}</span></div>`;
+  openSheet(`<div class="sheet-head"><h2>${esc(p.name)}</h2><button class="close" data-close>✕</button></div>
+    <p class="info">So hat die App diese Person aus dem Plan gelesen (${new Date(ds + "T12:00").toLocaleDateString("de-AT")}):</p>
+    <div class="list">
+      ${row("Dienstgrad", p.rank)}
+      ${row("Feld neben Dienstgrad", p.info === undefined ? "" : p.info)}
+      ${row("PD", day.pd)}${row("MDL", day.mdl)}${row("Anm.", day.anm)}
+    </div>
+    ${p.info === undefined ? `<div class="warn">Dieser Plan wurde mit einer älteren Version importiert. Bitte den Plan neu importieren.</div>` : ""}
+    <div class="${hit ? "info" : "warn"}">${hit ? `Kennzeichen „${esc(hit)}“ erkannt – zählt nicht zum Stand.` : (tags.length ? `Keines der Kennzeichen (${esc(tags.join(", "))}) gefunden.` : "Es sind keine Kennzeichen eingestellt (⚙︎ → Sortierung und Stand).")}</div>
+    <button class="btn" data-back="${ds}">Zurück zum Tag</button>`);
 }
 
 // ---------- Sheet / Toast ----------
@@ -480,6 +504,8 @@ $("#sheet").addEventListener("click", (e) => {
   if (e.target.closest("[data-close]")) return closeSheet();
   const n = e.target.closest("[data-new-ev]"); if (n) return openEventEditor({ date: n.dataset.newEv });
   const o = e.target.closest("[data-ev]"); if (o) return openEventEditor(events.find((x) => x.id === o.dataset.ev));
+  const pr = e.target.closest("[data-person]"); if (pr) return openPersonInfo(pr.dataset.person, pr.dataset.day);
+  const bk = e.target.closest("[data-back]"); if (bk) return openDay(bk.dataset.back);
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheet(); });
 // Wischen im Kalender wechselt den Monat
