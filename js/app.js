@@ -1,6 +1,6 @@
 import { parsePages, buildPlan, extractPages, entriesFor, SHIFTS, iso } from "./parser.js";
 
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const MONTH_NAMES = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
@@ -261,14 +261,16 @@ function colleaguesHtml(plan, ds, myE) {
   ];
   // Kennzeichen (z. B. aus den Einstellungen), wegen denen jemand nicht in den Stand zählt
   const tags = settings.excludeTags.map(norm).filter(Boolean);
-  const excludedTag = (day) => {
-    if (!day || !tags.length) return null;
-    const txt = norm([day.pd, day.mdl, day.anm].join(" "));
+  // Geprüft wird der Kopfbereich der Person (z. B. Feld neben dem Dienstgrad) und die Einträge des Tages
+  const excludedTag = (person, day) => {
+    if (!person || !tags.length) return null;
+    const txt = norm([person.info, day?.pd, day?.mdl, day?.anm].join(" "));
     const i = tags.findIndex((t) => txt.includes(t));
     return i >= 0 ? settings.excludeTags[i] : null;
   };
   const myGroups = new Set();
-  if (!excludedTag(personDay(plan, me, ds))) {
+  const meP = plan.people.find((x) => x.name === me);
+  if (!excludedTag(meP, meP?.days[ds])) {
     for (const e of myE) { const s = SHIFTS[e.code]; if (s) groups.forEach((g) => g.test(s) && myGroups.add(g.key)); }
   }
 
@@ -277,10 +279,10 @@ function colleaguesHtml(plan, ds, myE) {
   for (const p of plan.people) {
     const day = p.days[ds];
     const { entries } = entriesFor(day);
-    const tag = excludedTag(day);
+    const tag = excludedTag(p, day);
     for (const e of entries) {
       const s = SHIFTS[e.code];
-      if (!s || (tag && !s.off)) { otherList.push({ p, e }); continue; }
+      if (!s || (tag && !s.off)) { otherList.push({ p, e, tag }); continue; }
       if (s.off) { offList.push({ p, e }); continue; }
       groups.forEach((g) => { if (g.test(s)) members[g.key].push({ p, e }); });
     }
@@ -289,8 +291,8 @@ function colleaguesHtml(plan, ds, myE) {
   const order = settings.rankOrder.map(norm);
   const rankIdx = (r) => { const i = order.indexOf(norm(r)); return i < 0 ? order.length : i; };
   const rowsFor = (arr) => arr.sort((a, b) => rankIdx(a.p.rank) - rankIdx(b.p.rank) || a.p.name.localeCompare(b.p.name, "de"))
-    .map(({ p, e }) => `<div class="row${p.name === me ? " me" : ""}">${chipHtml(e)}<div class="grow">${esc(p.name)}${p.name === me ? '<span class="badge">Du</span>' : ""}
-      <div class="sub">${esc([p.rank, ...(e.notes || [])].filter(Boolean).join(" · "))}</div></div></div>`).join("");
+    .map(({ p, e, tag }) => `<div class="row${p.name === me ? " me" : ""}">${chipHtml(e)}<div class="grow">${esc(p.name)}${p.name === me ? '<span class="badge">Du</span>' : ""}
+      <div class="sub">${esc([p.rank, tag && !(e.notes || []).includes(tag) ? tag : "", ...(e.notes || [])].filter(Boolean).join(" · "))}</div></div></div>`).join("");
 
   const sorted = [...groups].sort((a, b) => myGroups.has(b.key) - myGroups.has(a.key));
   let html = "";

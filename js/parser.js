@@ -73,8 +73,11 @@ export function parsePages(pages) {
         } else {
           nameItems = left.slice(0, 2); rankItems = left.slice(2, 3);
         }
+        // Alles rechts vom Dienstgrad in der Kopfzeile (dort steht z. B. "uEB" oder ein Kennzeichen)
+        const infoItems = left.filter((i) => !nameItems.includes(i) && !rankItems.includes(i));
         const name = nameItems.map((i) => i.s).join(" ").replace(/\s+/g, " ").trim();
-        current = { name: name || `Unbekannt ${people.length + 1}`, rank: rankItems.map((i) => i.s).join(" "), cols: {} };
+        current = { name: name || `Unbekannt ${people.length + 1}`, rank: rankItems.map((i) => i.s).join(" "),
+          info: joinItems(infoItems), cols: {} };
         people.push(current);
         continue;
       }
@@ -126,7 +129,7 @@ export function buildPlan(parsed, year, month, fileName = "") {
   const people = parsed.people.map((p) => {
     const days = {};
     for (const [k, v] of Object.entries(p.cols)) if (dates[k]) days[dates[k]] = v;
-    return { name: p.name, rank: p.rank, days };
+    return { name: p.name, rank: p.rank, info: p.info || "", days };
   });
   return {
     key: `${year}-${String(month).padStart(2, "0")}`, year, month, fileName,
