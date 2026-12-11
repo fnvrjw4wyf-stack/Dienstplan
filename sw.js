@@ -1,6 +1,6 @@
 // Service Worker: legt alle App-Dateien im Gerät ab, damit die App ohne Internet startet.
 // Er lädt nur die eigenen App-Dateien und sendet keine Daten.
-const CACHE = "dienstplan-v1.2.4";
+const CACHE = "dienstplan-v1.3.0";
 const FILES = [
     "./",
     "./css/app.css",

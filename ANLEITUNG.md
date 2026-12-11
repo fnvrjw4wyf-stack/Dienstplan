@@ -52,6 +52,14 @@ Termine trägst du über **＋ → Eigener Termin** ein, oder du tippst auf eine
 
 Termine werden nur am iPhone gespeichert. Ein neu importierter Dienstplan verändert sie nicht.
 
+## Sortierung und Stand (nur am iPhone)
+
+Unter ⚙︎ → **Sortierung und Stand** legst du fest:
+- in welcher **Reihenfolge der Dienstgrade** die Personen in der Tagesansicht aufgelistet werden, mit Beistrich getrennt, höchster zuerst. Darunter zeigt die App, welche Dienstgrade sie im Plan gefunden hat.
+- bei welchen **Kennzeichen im Plan** eine Person **nicht in den Stand** von Tag- oder Nachtdienst zählt. Diese Personen erscheinen dann unter „Sonstiges“.
+
+Beide Angaben werden nur am iPhone gespeichert und stehen bewusst nicht im Programmcode.
+
 ## Erkannte Kürzel
 
 | Kürzel | Bedeutung | Zeit |

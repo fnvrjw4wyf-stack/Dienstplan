@@ -139,3 +139,6 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .switch:checked::after { left: 22px; }
 
 @media (prefers-color-scheme: dark) { .toast { background: rgba(72,72,74,.96); } }
+.field.col { flex-direction: column; align-items: stretch; gap: 6px; }
+.field.col textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 16px; }
+.field .sub { font-size: 13px; color: var(--muted); }

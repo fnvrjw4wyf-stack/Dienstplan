@@ -1,6 +1,6 @@
 import { parsePages, buildPlan, extractPages, entriesFor, SHIFTS, iso } from "./parser.js";
 
-const VERSION = "1.2.4";
+const VERSION = "1.3.0";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const MONTH_NAMES = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
@@ -15,6 +15,10 @@ const store = {
 let plans = store.get("plans", {});   // { "2026-11": plan }
 let me = store.get("me", "");
 let events = store.get("events", []); // eigene Termine
+// Persönliche Einstellungen – nur auf diesem Gerät, stehen bewusst NICHT im Code:
+// rankOrder = Dienstgrade in Sortier-Reihenfolge, excludeTags = Kennzeichen, die nicht in den Stand zählen
+let settings = { rankOrder: [], excludeTags: [], ...store.get("settings", {}) };
+const norm = (x) => String(x || "").toLowerCase().replace(/[\s.\-_/]+/g, "");
 const now = new Date();
 let view = store.get("view", { y: now.getFullYear(), m: now.getMonth() + 1 });
 let selected = null;
@@ -255,21 +259,36 @@ function colleaguesHtml(plan, ds, myE) {
     { key: "night", title: "Nachtdienst 18 – 06", test: (s) => s.night && s !== SHIFTS.PLANQ },
     { key: "planq", title: "Planquadrat 18 – 02", test: (s) => s === SHIFTS.PLANQ },
   ];
+  // Kennzeichen (z. B. aus den Einstellungen), wegen denen jemand nicht in den Stand zählt
+  const tags = settings.excludeTags.map(norm).filter(Boolean);
+  const excludedTag = (day) => {
+    if (!day || !tags.length) return null;
+    const txt = norm([day.pd, day.mdl, day.anm].join(" "));
+    const i = tags.findIndex((t) => txt.includes(t));
+    return i >= 0 ? settings.excludeTags[i] : null;
+  };
   const myGroups = new Set();
-  for (const e of myE) { const s = SHIFTS[e.code]; if (s) groups.forEach((g) => g.test(s) && myGroups.add(g.key)); }
+  if (!excludedTag(personDay(plan, me, ds))) {
+    for (const e of myE) { const s = SHIFTS[e.code]; if (s) groups.forEach((g) => g.test(s) && myGroups.add(g.key)); }
+  }
 
   const members = Object.fromEntries(groups.map((g) => [g.key, []]));
   const offList = [], otherList = [];
   for (const p of plan.people) {
-    const { entries } = entriesFor(p.days[ds]);
+    const day = p.days[ds];
+    const { entries } = entriesFor(day);
+    const tag = excludedTag(day);
     for (const e of entries) {
       const s = SHIFTS[e.code];
-      if (!s) { otherList.push({ p, e }); continue; }
+      if (!s || (tag && !s.off)) { otherList.push({ p, e }); continue; }
       if (s.off) { offList.push({ p, e }); continue; }
       groups.forEach((g) => { if (g.test(s)) members[g.key].push({ p, e }); });
     }
   }
-  const rowsFor = (arr) => arr.sort((a, b) => (a.p.name === me ? -1 : b.p.name === me ? 1 : a.p.name.localeCompare(b.p.name, "de")))
+  // Sortierung: Dienstgrad laut eigener Reihenfolge, dann Name
+  const order = settings.rankOrder.map(norm);
+  const rankIdx = (r) => { const i = order.indexOf(norm(r)); return i < 0 ? order.length : i; };
+  const rowsFor = (arr) => arr.sort((a, b) => rankIdx(a.p.rank) - rankIdx(b.p.rank) || a.p.name.localeCompare(b.p.name, "de"))
     .map(({ p, e }) => `<div class="row${p.name === me ? " me" : ""}">${chipHtml(e)}<div class="grow">${esc(p.name)}${p.name === me ? '<span class="badge">Du</span>' : ""}
       <div class="sub">${esc([p.rank, ...(e.notes || [])].filter(Boolean).join(" · "))}</div></div></div>`).join("");
 
@@ -395,6 +414,11 @@ function showImportDialog() {
 }
 
 // ---------- Einstellungen ----------
+function foundRanks() {
+  const c = {};
+  Object.values(plans).forEach((pl) => pl.people.forEach((x) => { if (x.rank) c[x.rank] = (c[x.rank] || 0) + 1; }));
+  return Object.keys(c).sort((a, b) => c[b] - c[a]);
+}
 function openSettings() {
   const keys = Object.keys(plans).sort().reverse();
   const names = allNames();
@@ -404,6 +428,18 @@ function openSettings() {
     <div class="list">${keys.length ? keys.map((k) => { const p = plans[k]; return `<div class="row"><div class="grow">${MONTH_NAMES[p.month - 1]} ${p.year}
       <div class="sub">${p.people.length} Personen · importiert ${new Date(p.importedAt).toLocaleDateString("de-AT")}</div></div>
       <button class="close" data-del="${k}" aria-label="Löschen">🗑</button></div>`; }).join("") : `<div class="row"><div class="grow muted">Keine</div></div>`}</div>
+    <h3>Sortierung und Stand</h3>
+    <div class="list form">
+      <div class="field col"><span>Reihenfolge der Dienstgrade <small class="muted">(höchster zuerst, mit Beistrich getrennt)</small></span>
+        <textarea id="set-ranks" rows="2" placeholder="z. B. A, B, C">${esc(settings.rankOrder.join(", "))}</textarea>
+        ${foundRanks().length ? `<span class="sub">Im Plan gefunden: ${esc(foundRanks().join(", "))}</span>` : ""}</div>
+      <div class="field col"><span>Nicht in den Stand zählen, wenn im Plan steht: <small class="muted">(mit Beistrich getrennt)</small></span>
+        <textarea id="set-excl" rows="2" placeholder="z. B. Kurs, Sonderdienst">${esc(settings.excludeTags.join(", "))}</textarea>
+        <span class="sub">Diese Personen erscheinen dann unter „Sonstiges“.</span></div>
+    </div>
+    <button class="btn" id="set-save-sort">Speichern</button>
+    <p class="info">Diese Angaben werden nur auf diesem iPhone gespeichert und stehen nicht im öffentlichen Programmcode.</p>
+    <h3>Daten</h3>
     <button class="btn danger" id="set-wipe">Alle Daten löschen</button>
     <h3>Datenschutz</h3>
     <p class="info">Die App arbeitet vollständig offline. PDFs werden ausschließlich auf diesem Gerät ausgelesen; es gibt keinen Server, keine Analyse und keine Weitergabe. Eine Sicherheitsrichtlinie im Code blockiert zusätzlich Datenanfragen an fremde Server. Wichtig: Wer dein GitHub-Konto übernimmt, könnte den Code verändern – schütze es deshalb mit Zwei-Faktor-Anmeldung. Gespeichert werden nur die erkannten Dienste, Namen und deine eigenen Termine, im App-Speicher dieses iPhones.</p>
@@ -412,9 +448,14 @@ function openSettings() {
     <button class="btn" id="set-update">Nach neuer Version suchen</button>`);
   $("#set-update").onclick = checkUpdate;
   $("#set-me").onchange = (e) => { me = e.target.value; store.set("me", me); render(); };
+  $("#set-save-sort").onclick = () => {
+    const list = (v) => v.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
+    settings = { ...settings, rankOrder: list($("#set-ranks").value), excludeTags: list($("#set-excl").value) };
+    store.set("settings", settings); toast("Gespeichert.");
+  };
   $("#set-wipe").onclick = () => {
     if (!confirm("Alle importierten Pläne, eigenen Termine und Einstellungen von diesem iPhone löschen?")) return;
-    store.clear(); plans = {}; me = ""; events = []; closeSheet(); render(); toast("Alle Daten gelöscht.");
+    store.clear(); plans = {}; me = ""; events = []; settings = { rankOrder: [], excludeTags: [] }; closeSheet(); render(); toast("Alle Daten gelöscht.");
   };
   $("#sheet-body").querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
     const k = b.dataset.del;
