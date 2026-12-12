@@ -145,3 +145,16 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 .row.tap { cursor: pointer; }
 .row.tap:active { background: var(--line); }
 .field .val { text-align: right; overflow-wrap: anywhere; }
+
+/* Lieblingskollegen & Krank */
+.s-gold { color: #d4a017; } .s-silver { color: #9aa3ad; } .s-bronze { color: #b06a30; }
+.star { margin-left: 5px; font-size: 15px; }
+.stars { display: block; font-size: 10px; line-height: 1; letter-spacing: -1px; }
+.stars .star { margin: 0; font-size: 10px; }
+.starbtn { width: 36px; height: 36px; border-radius: 18px; border: 1px solid var(--line); background: var(--bg); font-size: 20px; cursor: pointer; padding: 0; }
+.starbtn.on { border-color: currentColor; box-shadow: 0 0 0 2px currentColor; }
+.starbtn.none { color: var(--muted); font-size: 15px; }
+.mini { border: 1px solid var(--line); background: var(--bg); color: var(--ot); border-radius: 8px; padding: 5px 9px; font-size: 13px; font-weight: 600; cursor: pointer; flex: none; }
+.mini.on { color: var(--accent); }
+.badge.sick { background: var(--ot); }
+.row.ill { opacity: .85; }

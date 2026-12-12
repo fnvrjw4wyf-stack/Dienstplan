@@ -46,6 +46,8 @@ export function parsePages(pages) {
   const people = [];
   let weekdays = null;
   const allText = [];
+  // Bleiben über Seitengrenzen erhalten: ein Personen-Block kann auf der nächsten Seite weitergehen
+  let current = null, cols = null, col3Start = null;
 
   for (const page of pages) {
     const items = page.items.map((i) => ({ ...i, s: (i.s || "").trim() })).filter((i) => i.s);
@@ -54,9 +56,8 @@ export function parsePages(pages) {
 
     // x-Beginn der 3. Info-Spalte (Dienstgrad / JD / WE Std. ...) -> trennt Name vom Rest
     const col3 = items.filter((i) => COL3_LABELS.has(i.s)).map((i) => i.x);
-    const col3Start = col3.length ? Math.min(...col3) - 2 : null;
+    if (col3.length) col3Start = Math.min(...col3) - 2;
 
-    let current = null, cols = null;
     for (const row of rows) {
       const dayItems = row.items.filter((i) => WEEKDAY_RE.test(i.s));
       if (dayItems.length >= 7) {
@@ -76,6 +77,8 @@ export function parsePages(pages) {
         // Alles rechts vom Dienstgrad in der Kopfzeile (dort steht z. B. "uEB" oder ein Kennzeichen)
         const infoItems = left.filter((i) => !nameItems.includes(i) && !rankItems.includes(i));
         const name = nameItems.map((i) => i.s).join(" ").replace(/\s+/g, " ").trim();
+        // Kopfzeile ohne Namen (z. B. wiederholte Überschrift auf einer neuen Seite): nur Spalten übernehmen
+        if (!name) continue;
         current = { name: name || `Unbekannt ${people.length + 1}`, rank: rankItems.map((i) => i.s).join(" "),
           info: joinItems(infoItems), cols: {} };
         people.push(current);
@@ -84,8 +87,8 @@ export function parsePages(pages) {
       if (!current || !cols) continue;
       const left = row.items.filter((i) => cx(i) < cols.left);
       const label = left.length ? left[left.length - 1].s : "";
-      const kind = ROW_LABELS[label];
-      if (!kind) continue;
+      // PD/MDL/Anm. getrennt; alle anderen Zeilen des Blocks als Zusatztext "x" (z. B. für "Springer")
+      const kind = ROW_LABELS[label] || "x";
       const byCol = {};
       for (const it of row.items) {
         if (cx(it) < cols.left) continue;
@@ -96,7 +99,8 @@ export function parsePages(pages) {
       for (const [k, its] of Object.entries(byCol)) {
         const txt = joinItems(its);
         if (!txt) continue;
-        (current.cols[k] ||= {})[kind] = txt;
+        const cell = (current.cols[k] ||= {});
+        cell[kind] = kind === "x" && cell.x ? cell.x + " " + txt : txt;
       }
     }
   }
@@ -149,6 +153,9 @@ export const SHIFTS = {
   U:     { label: "Urlaub / NZG", short: "U", cls: "u", off: true },
 };
 
+// Zusätze, die angezeigt werden, egal in welcher Zeile des Personen-Blocks sie stehen
+export const IMPORTANT_NOTES = ["Springer"];
+
 const BASE = { T: "T", N: "N", TN: "TN", INTER: "INTER", PLANQ: "PLANQ", T8: "T8" };
 
 /** Kürzel aus dem Plan -> {code, notes[], raw}. Zusätze wie "ODE/EE", "SWG 1/2", "SEM" landen in notes. */
@@ -183,6 +190,10 @@ export function entriesFor(day) {
   if (mdl) out.push({ ...mdl, overtime: true });
   if (anm && anm.code === "U" && !out.some((e) => e.code === "U" || e.code === "T8")) out.push({ ...anm, overtime: false });
   let note = anm && anm.code !== "U" ? anm.raw : null;
+  // Wichtige Zusätze, die auch in anderen Zeilen des Blocks stehen können
+  const extra = IMPORTANT_NOTES.filter((w) => new RegExp(`\\b${w}\\b`, "i").test(day.x || "")
+    && !new RegExp(`\\b${w}\\b`, "i").test([day.pd, day.mdl, day.anm].join(" ")));
+  if (extra.length) note = [note, ...extra].filter(Boolean).join(" · ");
   if (note) {
     // An den (ersten) echten Dienst des Tages hängen; sonst bleibt es eine Tagesanmerkung
     const target = out.find((e) => SHIFTS[e.code] && !SHIFTS[e.code].off) || out.find((e) => !e.code);

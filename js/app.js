@@ -1,6 +1,6 @@
 import { parsePages, buildPlan, extractPages, entriesFor, SHIFTS, iso } from "./parser.js";
 
-const VERSION = "1.3.3";
+const VERSION = "1.4.1";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const MONTH_NAMES = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
@@ -20,6 +20,20 @@ let events = store.get("events", []); // eigene Termine
 let settings = { rankOrder: [], excludeTags: [], ...store.get("settings", {}) };
 // Vergleich ohne Rücksicht auf Groß-/Kleinschreibung, Leerzeichen, Punkte und Striche aller Art
 // (auch geschützte/unsichtbare Leerzeichen und typografische Bindestriche aus PDFs)
+let sick = store.get("sick", {});   // { "2026-11-14": ["Name", ...] } – an diesem Tag krank
+let stars = store.get("stars", {}); // { "Name": "gold" | "silver" | "bronze" } – Lieblingskollegen
+const STAR = { gold: "Gold", silver: "Silber", bronze: "Bronze" };
+const STAR_ORDER = ["gold", "silver", "bronze"];
+const isSick = (ds, name) => (sick[ds] || []).includes(name);
+function toggleSick(ds, name) {
+  const l = new Set(sick[ds] || []);
+  l.has(name) ? l.delete(name) : l.add(name);
+  if (l.size) sick[ds] = [...l]; else delete sick[ds];
+  store.set("sick", sick);
+}
+const starHtml = (name) => stars[name] ? `<span class="star s-${stars[name]}" title="Lieblingskollege (${STAR[stars[name]]})">★</span>` : "";
+// Feld neben dem Dienstgrad nur anzeigen, wenn dort etwas Besonderes steht (nicht die Spaltenüberschrift "uEB")
+const infoNote = (p) => (p.info && norm(p.info) !== "ueb" ? p.info : "");
 const norm = (x) => String(x || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const now = new Date();
 let view = store.get("view", { y: now.getFullYear(), m: now.getMonth() + 1 });
@@ -73,7 +87,7 @@ function render() {
     const ds = iso(d);
     const { entries, note } = myEntries(ds);
     const cls = ["day", d.getMonth() !== view.m - 1 && "out", ds === today && "today", ds === selected && "sel"].filter(Boolean).join(" ");
-    html += `<button class="${cls}" data-date="${ds}"><span class="num">${d.getDate()}</span>${entries.map((e) => chipHtml(e) + (e.notes?.length ? `<span class="anno">${esc(e.notes.join(" · "))}</span>` : "")).join("")}${note ? `<span class="anno">${esc(note)}</span>` : ""}${eventsCellHtml(ds)}</button>`;
+    html += `<button class="${cls}" data-date="${ds}"><span class="num">${d.getDate()}</span>${entries.map((e) => chipHtml(e) + (e.notes?.length ? `<span class="anno">${esc(e.notes.join(" · "))}</span>` : "")).join("")}${note ? `<span class="anno">${esc(note)}</span>` : ""}${eventsCellHtml(ds)}${(() => { const st = starsWithMe(ds); return st.length ? `<span class="stars">${st.slice(0, 4).map((c) => `<span class="star s-${c}">★</span>`).join("")}${st.length > 4 ? "+" : ""}</span>` : ""; })()}</button>`;
   }
   $("#grid").innerHTML = html;
   renderSummary();
@@ -120,7 +134,8 @@ function renderSummary() {
 function renderLegend() {
   $("#legend").innerHTML = ["T", "N", "TN", "INTER", "PLANQ", "WF", "U"].map((c) =>
     `<span class="chip ${SHIFTS[c].cls}">${esc(SHIFTS[c].short)} ${esc(SHIFTS[c].label)}</span>`).join("") +
-    `<span class="chip t ot">+ Überstunden</span>`;
+    `<span class="chip t ot">+ Überstunden</span>` +
+    `<span class="chip other"><span class="s-gold">★</span> Lieblingskollege mit dir im Dienst</span>`;
 }
 
 // ---------- Tagesdetail ----------
@@ -255,24 +270,49 @@ function openAddMenu() {
     </div>`);
 }
 
+// Kennzeichen aus den Einstellungen, wegen denen jemand nicht in den Stand zählt.
+// Geprüft werden Dienstgrad, Feld neben dem Dienstgrad und die Einträge des Tages.
+function excludedTag(person, day) {
+  const tags = settings.excludeTags.map(norm);
+  if (!person || !tags.some(Boolean)) return null;
+  const txt = norm([person.rank, person.info, day?.pd, day?.mdl, day?.anm].join(" "));
+  const i = tags.findIndex((t) => t && txt.includes(t));
+  return i >= 0 ? settings.excludeTags[i] : null;
+}
+const GROUPS = [
+  { key: "day", test: (s) => s.day },
+  { key: "night", test: (s) => s.night && s !== SHIFTS.PLANQ },
+  { key: "planq", test: (s) => s === SHIFTS.PLANQ },
+];
+// In welchen Dienstgruppen (Tag/Nacht/PlanQ) ist jemand an diesem Tag im Stand?
+function standGroups(plan, p, ds) {
+  const out = new Set();
+  if (!p || isSick(ds, p.name) || excludedTag(p, p.days[ds])) return out;
+  for (const e of entriesFor(p.days[ds]).entries) {
+    const s = SHIFTS[e.code];
+    if (s && !s.off) GROUPS.forEach((g) => g.test(s) && out.add(g.key));
+  }
+  return out;
+}
+// Sterne der Lieblingskollegen, die mit mir im Dienst sind (für den Kalender)
+function starsWithMe(ds) {
+  const plan = planForDate(ds);
+  if (!plan || !Object.keys(stars).length) return [];
+  const mine = standGroups(plan, plan.people.find((x) => x.name === me), ds);
+  if (!mine.size) return [];
+  return plan.people.filter((p) => p.name !== me && stars[p.name] && [...standGroups(plan, p, ds)].some((g) => mine.has(g)))
+    .map((p) => stars[p.name]).sort((a, b) => STAR_ORDER.indexOf(a) - STAR_ORDER.indexOf(b));
+}
+
 function colleaguesHtml(plan, ds, myE) {
   const groups = [
     { key: "day", title: "Tagdienst 06 – 18", test: (s) => s.day },
     { key: "night", title: "Nachtdienst 18 – 06", test: (s) => s.night && s !== SHIFTS.PLANQ },
     { key: "planq", title: "Planquadrat 18 – 02", test: (s) => s === SHIFTS.PLANQ },
   ];
-  // Kennzeichen (z. B. aus den Einstellungen), wegen denen jemand nicht in den Stand zählt
-  const tags = settings.excludeTags.map(norm).filter(Boolean);
-  // Geprüft wird der Kopfbereich der Person (z. B. Feld neben dem Dienstgrad) und die Einträge des Tages
-  const excludedTag = (person, day) => {
-    if (!person || !tags.length) return null;
-    const txt = norm([person.rank, person.info, day?.pd, day?.mdl, day?.anm].join(" "));
-    const i = tags.findIndex((t) => txt.includes(t));
-    return i >= 0 ? settings.excludeTags[i] : null;
-  };
   const myGroups = new Set();
   const meP = plan.people.find((x) => x.name === me);
-  if (!excludedTag(meP, meP?.days[ds])) {
+  if (!excludedTag(meP, meP?.days[ds]) && !isSick(ds, me)) {
     for (const e of myE) { const s = SHIFTS[e.code]; if (s) groups.forEach((g) => g.test(s) && myGroups.add(g.key)); }
   }
 
@@ -282,19 +322,27 @@ function colleaguesHtml(plan, ds, myE) {
     const day = p.days[ds];
     const { entries } = entriesFor(day);
     const tag = excludedTag(p, day);
+    const ill = isSick(ds, p.name);
     for (const e of entries) {
       const s = SHIFTS[e.code];
+      if (s && !s.off && ill) { otherList.push({ p, e, ill: true, canSick: true }); continue; }
       if (!s || (tag && !s.off)) { otherList.push({ p, e, tag }); continue; }
       if (s.off) { offList.push({ p, e }); continue; }
-      groups.forEach((g) => { if (g.test(s)) members[g.key].push({ p, e }); });
+      groups.forEach((g) => { if (g.test(s)) members[g.key].push({ p, e, canSick: true }); });
     }
   }
   // Sortierung: Dienstgrad laut eigener Reihenfolge, dann Name
   const order = settings.rankOrder.map(norm);
   const rankIdx = (r) => { const i = order.indexOf(norm(r)); return i < 0 ? order.length : i; };
   const rowsFor = (arr) => arr.sort((a, b) => rankIdx(a.p.rank) - rankIdx(b.p.rank) || a.p.name.localeCompare(b.p.name, "de"))
-    .map(({ p, e, tag }) => `<div class="row tap${p.name === me ? " me" : ""}" data-person="${esc(p.name)}" data-day="${ds}">${chipHtml(e)}<div class="grow">${esc(p.name)}${p.name === me ? '<span class="badge">Du</span>' : ""}
-      <div class="sub">${esc([p.rank, tag && !(e.notes || []).includes(tag) ? tag : "", ...(e.notes || [])].filter(Boolean).join(" · "))}</div></div></div>`).join("");
+    .map(({ p, e, tag, ill, canSick }) => {
+      const info = infoNote(p);
+      const sub = [p.rank, info && norm(info) !== norm(tag) ? info : "", tag && !(e.notes || []).includes(tag) ? tag : "", ...(e.notes || [])].filter(Boolean).join(" · ");
+      return `<div class="row tap${p.name === me ? " me" : ""}${ill ? " ill" : ""}" data-person="${esc(p.name)}" data-day="${ds}">${chipHtml(e)}
+      <div class="grow">${esc(p.name)}${starHtml(p.name)}${p.name === me ? '<span class="badge">Du</span>' : ""}${ill ? '<span class="badge sick">Krank</span>' : ""}
+      <div class="sub">${esc(sub)}</div></div>
+      <span class="chev">›</span></div>`;
+    }).join("");
 
   const sorted = [...groups].sort((a, b) => myGroups.has(b.key) - myGroups.has(a.key));
   let html = "";
@@ -302,6 +350,7 @@ function colleaguesHtml(plan, ds, myE) {
     const arr = members[g.key];
     if (!arr.length) continue;
     const n = arr.filter((x) => x.p.name !== me).length;
+    // gleiche Person (z. B. TN) nur einmal pro Gruppe
     html += `<h3>${myGroups.has(g.key) ? "Mit dir · " : ""}${g.title} (${n}${myGroups.has(g.key) ? " Kolleg:innen" : ""})</h3><div class="list">${rowsFor(arr)}</div>`;
   }
   if (!html) html = `<h3>Kolleg:innen</h3><div class="list"><div class="row"><div class="grow muted">An diesem Tag ist niemand eingeteilt.</div></div></div>`;
@@ -320,15 +369,25 @@ function openPersonInfo(name, ds) {
   const txt = norm([p.rank, p.info, day.pd, day.mdl, day.anm].join(" "));
   const hit = tags.find((t) => norm(t) && txt.includes(norm(t)));
   const row = (k, v) => `<div class="field"><span>${k}</span><span class="val">${v ? `„${esc(v)}“` : '<span class="muted">leer</span>'}</span></div>`;
-  openSheet(`<div class="sheet-head"><h2>${esc(p.name)}</h2><button class="close" data-close>✕</button></div>
-    <p class="info">So hat die App diese Person aus dem Plan gelesen (${new Date(ds + "T12:00").toLocaleDateString("de-AT")}):</p>
+  const ill = isSick(ds, name);
+  const onDuty = entriesFor(day).entries.some((e) => SHIFTS[e.code] && !SHIFTS[e.code].off);
+  openSheet(`<div class="sheet-head"><h2>${esc(p.name)}${starHtml(name)}</h2><button class="close" data-close>✕</button></div>
+    ${onDuty ? `<h3>Stand am ${new Date(ds + "T12:00").toLocaleDateString("de-AT")}</h3>
+    <button class="btn ${ill ? "" : "danger"}" data-sick="${esc(name)}" data-day="${ds}">${ill ? "Wieder in den Stand stellen" : "Als krank markieren"}</button>
+    <p class="info">${ill ? "Ist an diesem Tag als krank markiert und steht unter „Sonstiges“." : "Nimmt die Person an diesem Tag aus dem Stand; sie steht dann mit „Krank“ unter „Sonstiges“."}</p>` : ""}
+    <h3>Lieblingskollege</h3>
+    <div class="list"><div class="field"><span>Stern</span><span class="colors">${STAR_ORDER.map((k) =>
+      `<button class="starbtn s-${k}${stars[name] === k ? " on" : ""}" data-star="${k}" data-name="${esc(name)}" data-day="${ds}" aria-label="${STAR[k]}">★</button>`).join("")}
+      <button class="starbtn none${!stars[name] ? " on" : ""}" data-star="none" data-name="${esc(name)}" data-day="${ds}" aria-label="Kein Stern">✕</button></span></div></div>
+    <p class="info">Gold, Silber oder Bronze antippen. Lieblingskollegen werden mit Stern angezeigt, wenn sie im Dienst sind.</p>
+    <h3>Gelesen aus dem Plan · ${new Date(ds + "T12:00").toLocaleDateString("de-AT")}</h3>
     <div class="list">
       ${row("Dienstgrad", p.rank)}
       ${row("Feld neben Dienstgrad", p.info === undefined ? "" : p.info)}
-      ${row("PD", day.pd)}${row("MDL", day.mdl)}${row("Anm.", day.anm)}
+      ${row("PD", day.pd)}${row("MDL", day.mdl)}${row("Anm.", day.anm)}${row("Weitere Zeilen", day.x)}
     </div>
     ${p.info === undefined ? `<div class="warn">Dieser Plan wurde mit einer älteren Version importiert. Bitte den Plan neu importieren.</div>` : ""}
-    <div class="${hit ? "info" : "warn"}">${hit ? `Kennzeichen „${esc(hit)}“ erkannt – zählt nicht zum Stand.` : (tags.length ? `Keines der Kennzeichen (${esc(tags.join(", "))}) gefunden.` : "Es sind keine Kennzeichen eingestellt (⚙︎ → Sortierung und Stand).")}</div>
+    <div class="${hit || ill ? "info" : "warn"}">${ill ? "An diesem Tag als krank markiert – zählt nicht zum Stand. " : ""}${hit ? `Kennzeichen „${esc(hit)}“ erkannt – zählt nicht zum Stand.` : (tags.length ? `Keines der Kennzeichen (${esc(tags.join(", "))}) gefunden.` : "Es sind keine Kennzeichen eingestellt (⚙︎ → Sortierung und Stand).")}</div>
     <button class="btn" data-back="${ds}">Zurück zum Tag</button>`);
 }
 
@@ -465,6 +524,11 @@ function openSettings() {
     </div>
     <button class="btn" id="set-save-sort">Speichern</button>
     <p class="info">Diese Angaben werden nur auf diesem iPhone gespeichert und stehen nicht im öffentlichen Programmcode.</p>
+    <h3>Lieblingskollegen</h3>
+    <div class="list">${Object.keys(stars).length ? Object.entries(stars).sort((a, b) => STAR_ORDER.indexOf(a[1]) - STAR_ORDER.indexOf(b[1]) || a[0].localeCompare(b[0], "de"))
+      .map(([n, c]) => `<div class="row"><div class="grow">${esc(n)}<span class="star s-${c}">★</span><div class="sub">${STAR[c]}</div></div>
+      <button class="mini" data-star="none" data-name="${esc(n)}">Entfernen</button></div>`).join("")
+      : `<div class="row"><div class="grow muted">Noch keine. In der Tagesansicht auf eine Person tippen und einen Stern vergeben.</div></div>`}</div>
     <h3>Daten</h3>
     <button class="btn danger" id="set-wipe">Alle Daten löschen</button>
     <h3>Datenschutz</h3>
@@ -481,7 +545,7 @@ function openSettings() {
   };
   $("#set-wipe").onclick = () => {
     if (!confirm("Alle importierten Pläne, eigenen Termine und Einstellungen von diesem iPhone löschen?")) return;
-    store.clear(); plans = {}; me = ""; events = []; settings = { rankOrder: [], excludeTags: [] }; closeSheet(); render(); toast("Alle Daten gelöscht.");
+    store.clear(); plans = {}; me = ""; events = []; settings = { rankOrder: [], excludeTags: [] }; sick = {}; stars = {}; closeSheet(); render(); toast("Alle Daten gelöscht.");
   };
   $("#sheet-body").querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
     const k = b.dataset.del;
@@ -504,6 +568,16 @@ $("#sheet").addEventListener("click", (e) => {
   if (e.target.closest("[data-close]")) return closeSheet();
   const n = e.target.closest("[data-new-ev]"); if (n) return openEventEditor({ date: n.dataset.newEv });
   const o = e.target.closest("[data-ev]"); if (o) return openEventEditor(events.find((x) => x.id === o.dataset.ev));
+  const sk = e.target.closest("[data-sick]");
+  if (sk) { toggleSick(sk.dataset.day, sk.dataset.sick); render(); openDay(sk.dataset.day);
+    toast(isSick(sk.dataset.day, sk.dataset.sick) ? "Als krank markiert." : "Wieder im Stand."); return; }
+  const st = e.target.closest("[data-star]");
+  if (st) {
+    const { star, name, day } = st.dataset;
+    if (star === "none" || stars[name] === star) delete stars[name]; else stars[name] = star;
+    store.set("stars", stars); render();
+    return day ? openPersonInfo(name, day) : openSettings();
+  }
   const pr = e.target.closest("[data-person]"); if (pr) return openPersonInfo(pr.dataset.person, pr.dataset.day);
   const bk = e.target.closest("[data-back]"); if (bk) return openDay(bk.dataset.back);
 });

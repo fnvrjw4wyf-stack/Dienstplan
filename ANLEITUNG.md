@@ -60,6 +60,14 @@ Unter ⚙︎ → **Sortierung und Stand** legst du fest:
 
 Beide Angaben werden nur am iPhone gespeichert und stehen bewusst nicht im Programmcode.
 
+## Krank melden
+
+Tippe in der Tagesansicht auf eine Person und dann auf **„Als krank markieren“**. Die Person steht an diesem Tag nicht mehr im Stand, sondern mit „Krank“ unter „Sonstiges“. Erneut antippen und **„Wieder in den Stand stellen“** holt sie zurück. Das gilt nur für den jeweiligen Tag und wird nur am iPhone gespeichert.
+
+## Lieblingskollegen
+
+Tippe in der Tagesansicht auf eine Person und vergib einen Stern in **Gold, Silber oder Bronze** (beliebig viele je Farbe). Der Stern erscheint neben dem Namen. Im Kalender zeigen kleine Sterne an, an welchen Tagen Lieblingskollegen mit dir im Dienst sind. Unter ⚙︎ → **Lieblingskollegen** siehst du alle und kannst Sterne entfernen.
+
 ## Erkannte Kürzel
 
 | Kürzel | Bedeutung | Zeit |
@@ -76,6 +84,10 @@ Beide Angaben werden nur am iPhone gespeichert und stehen bewusst nicht im Progr
 | Kürzel in der MDL-Zeile | Überstunden (rot umrandet, mit „+“) | – |
 
 **Dienst mit Zahl** (z. B. T619, N197): wird als normaler Tag- bzw. Nachtdienst geführt, die Zahl steht als Anmerkung darunter. Ausnahme: T8 bleibt Urlaub/NZG 8 h.
+
+**Springer** wird immer als Anmerkung angezeigt, egal in welcher Zeile des Personen-Blocks es steht.
+
+**Mehrseitige Pläne:** Geht der Block einer Person auf der nächsten Seite weiter, wird alles bis zum nächsten Namen dieser Person zugeordnet.
 
 **Anmerkungen zum Dienst** (z. B. ODE/EE, SWG 1/2, SEM, Springer, STG): Sie werden unter dem Dienst angezeigt, egal ob sie in der Anm.-Zeile stehen oder mit in der Dienstzelle (z. B. „T ODE/EE“, „N STG“). Steht eine Anmerkung an einem freien Tag, erscheint sie allein.
 
