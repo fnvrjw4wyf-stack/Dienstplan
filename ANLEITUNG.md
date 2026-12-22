@@ -68,6 +68,39 @@ Tippe in der Tagesansicht auf eine Person und dann auf **„Als krank markieren�
 
 Tippe in der Tagesansicht auf eine Person und vergib einen Stern in **Gold, Silber oder Bronze** (beliebig viele je Farbe). Der Stern erscheint neben dem Namen. Im Kalender zeigen kleine Sterne an, an welchen Tagen Lieblingskollegen mit dir im Dienst sind. Unter ⚙︎ → **Lieblingskollegen** siehst du alle und kannst Sterne entfernen.
 
+## Stunden & Gehalt (€-Knopf oben links)
+
+1. **Gehaltstabelle importieren:** Über ＋ → **Gehaltstabelle (PDF) importieren** liest du die Tabelle ein (z. B. eine veröffentlichte Gehaltstabelle). Danach lässt sie sich unter **Gehaltstabelle** bearbeiten.
+2. **Gehalt einstellen:** Dort legst du fest:
+   - Dienstverhältnis, Verwendungsgruppe, Gehaltsstufe, Dienstalterszulage und Funktionszulage
+   - welche Journal-Spalte für dich gilt
+   - welche Zulagen du bekommst und wie sie zählen
+   - das Stundenmodell
+   - Zuschläge, Sozialversicherung und Steuerangaben
+3. **Übersicht:**
+   - **Auszahlung des Monats:** Brutto, Abzüge und Netto
+   - **Geleistete Stunden:** Plan, Journal und Überstunden (50 % / 100 % / Sonn-/Feiertag 100 % / 200 %)
+   - **Variable Bezüge:** Sie werden zwei Monate später ausbezahlt.
+   - In März, Juni, September und Dezember kommt die halbe Sonderzahlung dazu.
+4. **Abgleich-Rechner:** Stunden vom Bezugszettel eingeben und den Betrag vergleichen.
+5. **Stunden bearbeiten:** In der Tagesansicht kannst du Überstunden aus dem Plan entfernen und Überstunden oder Journal mit Uhrzeit von–bis hinzufügen.
+6. **Selbst krank:** Bist du an einem Tag krank gemeldet (in der Tagesansicht auf dich tippen), entfallen für diesen Dienst Journal, Überstunden und alle dienstbezogenen Zulagen.
+
+**Standard-Stundenmodell (änderbar):**
+
+| Dienst | Aufteilung |
+|---|---|
+| T, INTER | 12 Plan |
+| N | 8 Plan + 4 Journal |
+| TN | 20 Plan + 4 Journal |
+| PlanQ | 8 ÜD |
+| Überstunden-T | 12 ÜD |
+| Überstunden-N | 8 ÜD + 4 Journal |
+
+Die Journalstunden liegen immer zwischen 22 und 6 Uhr. Gerechnet wird die für dich finanziell ungünstigere Lage.
+
+Die Berechnung ist eine Schätzung zum Abgleich mit dem Bezugszettel.
+
 ## Erkannte Kürzel
 
 | Kürzel | Bedeutung | Zeit |

@@ -1,6 +1,7 @@
 import { parsePages, buildPlan, extractPages, entriesFor, SHIFTS, iso } from "./parser.js";
+import { setupGehalt } from "./gehalt-ui.js";
 
-const VERSION = "1.4.1";
+const VERSION = "1.5.1";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const MONTH_NAMES = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
@@ -116,19 +117,16 @@ function renderSummary() {
     return;
   }
   const order = Object.keys(counts).sort();
+  void hours; void otHours; void credit;
   $("#summary").innerHTML = `
     <h3>Mein Monat</h3>
-    <div class="stats">
-      <div class="stat"><b>${hours}</b><span>Std. Dienst</span></div>
-      <div class="stat"><b>${otHours}</b><span>Std. Überstunden</span></div>
-      <div class="stat"><b>${credit}</b><span>Std. Urlaub/NZG</span></div>
-    </div>
+    ${gehalt.summaryHtml(view.y, view.m)}
     <div class="counts">${order.map((k) => {
       const ot = k.startsWith("+"); const code = Object.keys(SHIFTS).find((c) => SHIFTS[c].short === k.replace("+", ""));
       const cls = code ? SHIFTS[code].cls : "other";
       return `<span class="chip ${cls}${ot ? " ot" : ""}">${esc(k)} × ${counts[k]}</span>`;
     }).join("")}</div>
-    <p class="info">Stunden sind rechnerisch aus den Kürzeln ermittelt (T/INTER 12 h, N 12 h, TN 24 h, PlanQ 8 h).</p>`;
+    <p class="info">Stunden laut Stundenmodell (änderbar unter Stunden &amp; Gehalt → Gehalt einstellen).</p>`;
 }
 
 function renderLegend() {
@@ -158,6 +156,7 @@ function openDay(ds) {
   if (mine.note) html += `<div class="row"><div class="grow"><div class="sub">Anmerkung</div>${esc(mine.note)}</div></div>`;
   html += `</div>`;
 
+  if (plan) html += gehalt.daySection(ds);
   html += `<h3>Meine Termine</h3><div class="list">`;
   for (const ev of eventsOn(ds)) {
     html += `<button class="row ev-row" data-ev="${ev.id}"><span class="ev-dot c-${ev.color}"></span><div class="grow"><div>${esc(ev.title)}</div>
@@ -267,6 +266,7 @@ function openAddMenu() {
     <div class="list">
       <button class="row add-row" data-new-ev="${d}">📅 Eigener Termin</button>
       <label class="row add-row">📄 Dienstplan-PDF importieren<input type="file" accept="application/pdf,.pdf" hidden></label>
+      <label class="row add-row">💶 Gehaltstabelle (PDF) importieren<input type="file" data-kind="tarif" accept="application/pdf,.pdf" hidden></label>
     </div>`);
 }
 
@@ -441,6 +441,16 @@ async function handleFile(file) {
     toast("Fehler beim Lesen: " + (err?.message || err));
   }
 }
+async function handleTarifFile(file) {
+  if (!file) return;
+  toast("Gehaltstabelle wird gelesen …");
+  try {
+    const lib = await loadPdfJs();
+    const pages = await extractPages(lib, new Uint8Array(await file.arrayBuffer()), { standardFontDataUrl: new URL("../lib/standard_fonts/", import.meta.url).href });
+    await gehalt.importTarif(file, pages);
+  } catch (err) { console.error(err); toast("Fehler beim Lesen: " + (err?.message || err)); }
+}
+
 function guessFromName(name) {
   const m = name.match(/(20\d\d)[-_. ]?(0[1-9]|1[0-2])/) || null;
   if (m) return { year: +m[1], month: +m[2] };
@@ -545,7 +555,7 @@ function openSettings() {
   };
   $("#set-wipe").onclick = () => {
     if (!confirm("Alle importierten Pläne, eigenen Termine und Einstellungen von diesem iPhone löschen?")) return;
-    store.clear(); plans = {}; me = ""; events = []; settings = { rankOrder: [], excludeTags: [] }; sick = {}; stars = {}; closeSheet(); render(); toast("Alle Daten gelöscht.");
+    store.clear(); gehalt.wipe(); plans = {}; me = ""; events = []; settings = { rankOrder: [], excludeTags: [] }; sick = {}; stars = {}; closeSheet(); render(); toast("Alle Daten gelöscht.");
   };
   $("#sheet-body").querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
     const k = b.dataset.del;
@@ -554,10 +564,24 @@ function openSettings() {
   });
 }
 
+// ---------- Stunden & Gehalt ----------
+const gehalt = setupGehalt({
+  $, esc, store, openSheet, toast, MONTH_NAMES, entriesFor, SHIFTS,
+  planForDate, personDay, me: () => me, isSick, render: () => render(), view: () => view,
+  reopenDay: (ds) => { const y = $("#sheet-body").scrollTop; openDay(ds); $("#sheet-body").scrollTop = y; },
+});
+
 // ---------- Ereignisse ----------
 document.addEventListener("change", (e) => {
-  if (e.target.matches('input[type=file]')) { const f = e.target.files[0]; e.target.value = ""; closeSheet(); handleFile(f); }
+  if (e.target.matches('input[type=file]')) {
+    const f = e.target.files[0], kind = e.target.dataset.kind; e.target.value = ""; closeSheet();
+    kind === "tarif" ? handleTarifFile(f) : handleFile(f);
+    return;
+  }
+  if (e.target.closest("#sheet")) gehalt.handleInput(e);
 });
+document.addEventListener("input", (e) => { if (e.target.dataset?.c !== undefined) gehalt.handleInput(e); });
+$("#btn-salary").onclick = () => gehalt.openSalary(view.y, view.m);
 $("#btn-add").onclick = openAddMenu;
 $("#grid").addEventListener("click", (e) => { const b = e.target.closest(".day"); if (b) openDay(b.dataset.date); });
 $("#btn-prev").onclick = () => { view = view.m === 1 ? { y: view.y - 1, m: 12 } : { y: view.y, m: view.m - 1 }; render(); };
@@ -566,6 +590,7 @@ $("#btn-settings").onclick = openSettings;
 $("#backdrop").onclick = closeSheet;
 $("#sheet").addEventListener("click", (e) => {
   if (e.target.closest("[data-close]")) return closeSheet();
+  if (gehalt.handleClick(e)) return;
   const n = e.target.closest("[data-new-ev]"); if (n) return openEventEditor({ date: n.dataset.newEv });
   const o = e.target.closest("[data-ev]"); if (o) return openEventEditor(events.find((x) => x.id === o.dataset.ev));
   const sk = e.target.closest("[data-sick]");
