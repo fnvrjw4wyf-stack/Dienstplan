@@ -351,6 +351,11 @@ export function setupGehalt(ctx) {
     if (e.target.dataset?.c !== undefined) { calcInp[e.target.dataset.c] = e.target.value; updCalc(); }
   }
 
-  return { openSalary, summaryHtml, daySection, importTarif, handleClick, handleInput,
+  // Kalender: selbst hinzugefügte Überstunden als "+ÜD" kennzeichnen
+  function manualChip(ds) {
+    const n = (edits[ds]?.manual || []).filter((m) => m.kind === "ud").length;
+    return n ? `<span class="chip ot manual" title="Selbst hinzugefügte Überstunden">+ÜD</span>` : "";
+  }
+  return { openSalary, summaryHtml, manualChip, daySection, importTarif, handleClick, handleInput,
     wipe() { tarif = null; sal = G.DEFAULT_SALARY(); edits = {}; } };
 }

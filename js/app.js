@@ -1,7 +1,7 @@
 import { parsePages, buildPlan, extractPages, entriesFor, SHIFTS, iso } from "./parser.js";
 import { setupGehalt } from "./gehalt-ui.js";
 
-const VERSION = "1.5.1";
+const VERSION = "1.5.2";
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const MONTH_NAMES = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
@@ -88,7 +88,7 @@ function render() {
     const ds = iso(d);
     const { entries, note } = myEntries(ds);
     const cls = ["day", d.getMonth() !== view.m - 1 && "out", ds === today && "today", ds === selected && "sel"].filter(Boolean).join(" ");
-    html += `<button class="${cls}" data-date="${ds}"><span class="num">${d.getDate()}</span>${entries.map((e) => chipHtml(e) + (e.notes?.length ? `<span class="anno">${esc(e.notes.join(" · "))}</span>` : "")).join("")}${note ? `<span class="anno">${esc(note)}</span>` : ""}${eventsCellHtml(ds)}${(() => { const st = starsWithMe(ds); return st.length ? `<span class="stars">${st.slice(0, 4).map((c) => `<span class="star s-${c}">★</span>`).join("")}${st.length > 4 ? "+" : ""}</span>` : ""; })()}</button>`;
+    html += `<button class="${cls}" data-date="${ds}"><span class="num">${d.getDate()}</span>${entries.map((e) => chipHtml(e) + (e.notes?.length ? `<span class="anno">${esc(e.notes.join(" · "))}</span>` : "")).join("")}${note ? `<span class="anno">${esc(note)}</span>` : ""}${gehalt.manualChip(ds)}${eventsCellHtml(ds)}${(() => { const st = starsWithMe(ds); return st.length ? `<span class="stars">${st.slice(0, 4).map((c) => `<span class="star s-${c}">★</span>`).join("")}${st.length > 4 ? "+" : ""}</span>` : ""; })()}</button>`;
   }
   $("#grid").innerHTML = html;
   renderSummary();
@@ -132,7 +132,7 @@ function renderSummary() {
 function renderLegend() {
   $("#legend").innerHTML = ["T", "N", "TN", "INTER", "PLANQ", "WF", "U"].map((c) =>
     `<span class="chip ${SHIFTS[c].cls}">${esc(SHIFTS[c].short)} ${esc(SHIFTS[c].label)}</span>`).join("") +
-    `<span class="chip t ot">+ Überstunden</span>` +
+    `<span class="chip t ot">+ Überstunden</span>` + `<span class="chip ot manual">+ÜD selbst eingetragen</span>` +
     `<span class="chip other"><span class="s-gold">★</span> Lieblingskollege mit dir im Dienst</span>`;
 }
 

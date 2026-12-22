@@ -186,3 +186,4 @@ table.gt td { padding: 2px 3px; }
 table.gt input.cell { width: 84px; font-size: 14px; text-align: right; border: 1px solid var(--line); border-radius: 6px; padding: 4px 5px; background: var(--bg); color: var(--text); }
 .addman { gap: 6px; } .addman input[type=time] { font-size: 15px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
 .addman select { font-size: 14px; }
+.chip.manual { background: transparent; }
