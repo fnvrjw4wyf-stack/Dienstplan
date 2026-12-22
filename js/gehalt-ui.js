@@ -10,6 +10,8 @@ export function setupGehalt(ctx) {
   const D = G.DEFAULT_SALARY();
   for (const k of ["sv", "tax", "taxParams", "rates", "weNight", "func"]) sal[k] = { ...D[k], ...(sal[k] || {}) };
   sal.hours = { PD: { ...D.hours.PD, ...(sal.hours?.PD || {}) }, MDL: { ...D.hours.MDL, ...(sal.hours?.MDL || {}) } };
+  if (sal.sv.kv === 4.1 && sal.sv.wbf === 0.5) { sal.sv.kv = 4.85; sal.sv.wbf = 0; }
+  for (const z of sal.zulagen || []) { if (z.pb === undefined) z.pb = !/rgv|reise/i.test(z.label); if (z.stfrei === undefined) z.stfrei = /rgv|reise/i.test(z.label); }
   let edits = store.get("hourEdits", {});
   let gView = null; // { y, m } Leistungsmonat
   const saveSal = () => store.set("salary", sal);
@@ -81,7 +83,7 @@ export function setupGehalt(ctx) {
         ${row("Sonn-/Feiertagszuschlag 100 %", eur(M.sun100))}${row("Sonn-/Feiertagszuschlag 200 %", eur(M.sun200))}
         ${row("Journaldienst", eur(M.journal))}
         ${zrow("perPlanHourSunHol", M.sunPlanZ, w.sunPlan)}${zrow("perHourWeekendNight", M.weNightZ, w.weNight)}
-        ${zrow("perNightShift", M.nightShiftZ, w.nightShifts, true)}${zrow("perOvertimeHour", M.udHourZ, w.ud50 + w.ud100 + w.sun100 + w.sun200)}
+        ${zrow("perNightShift", M.nightShiftZ, w.nightShifts, true)}${zrow("perNightHour", M.nightHourZ, w.nightPJ)}${zrow("perOvertimeHour", M.udHourZ, w.ud50 + w.ud100 + w.sun100 + w.sun200)}
         ${row("<b>Summe variabel</b>", "<b>" + eur(w.variable) + "</b>")}
       </div>`;
       // Auszahlung dieses Monats
@@ -95,11 +97,12 @@ export function setupGehalt(ctx) {
         ${row(`Variable Bezüge aus ${MONTH_NAMES[src.m - 1]}`, eur(P.variable), wSrc ? "" : "kein Plan für diesen Monat")}
         ${P.sz ? row("Sonderzahlung (Urlaubs-/Weihnachtsgeld)", eur(P.sz)) : ""}
         ${row("<b>Brutto</b>", "<b>" + eur(P.brutto) + "</b>")}
-        ${P.svParts ? row("Krankenversicherung", "− " + eur(P.svParts.kv)) + row("Pensionsbeitrag", "− " + eur(P.svParts.pb)) + (P.svParts.wbf ? row("Wohnbauförderung", "− " + eur(P.svParts.wbf)) : "") : row("Sozialversicherung", "− " + eur(P.sv))}
+        ${P.svParts ? row("KV/SV/WFB", "− " + eur(P.svParts.kv)) + row("Pensionsbeitrag", "− " + eur(P.svParts.pb)) + (P.svParts.wbf ? row("Wohnbauförderung", "− " + eur(P.svParts.wbf)) : "") : row("Sozialversicherung", "− " + eur(P.sv))}
         ${P.svSZ ? row("Sozialversicherung Sonderzahlung", "− " + eur(P.svSZ)) : ""}
         ${row("Lohnsteuer", "− " + eur(P.lst), `Bemessungsgrundlage ${eur(P.bmgl)} · steuerfrei ${eur(P.free1 + P.free2)}`)}
         ${P.lstSZ ? row("Lohnsteuer Sonderzahlung (6 %)", "− " + eur(P.lstSZ)) : ""}
         ${P.union ? row("Gewerkschaftsbeitrag", "− " + eur(P.union)) : ""}
+        ${P.zs ? row("Zukunftssicherung", "− " + eur(P.zs)) : ""}
         ${P.other ? row("Sonstige Abzüge", "− " + eur(P.other)) : ""}
         ${row("<b>Netto</b>", "<b>" + eur(P.net) + "</b>")}
       </div>
@@ -118,7 +121,7 @@ export function setupGehalt(ctx) {
 
   // ---------- Einstellungen ----------
   const TYPES = { monthly: "monatlich fix", perPlanHourSunHol: "je Planstunde an Sonn-/Feiertag", perHourWeekendNight: "je Stunde Wochenende/Nacht",
-    perNightShift: "je Nachtdienst", perOvertimeHour: "je Überstunde", none: "nicht verwenden" };
+    perNightShift: "je Nachtdienst", perNightHour: "je Nachtstunde 22–06 (Plan + Journal)", perOvertimeHour: "je Überstunde", none: "nicht verwenden" };
   const CODES = [["T", "T (Tagdienst)"], ["INTER", "INTER"], ["N", "N (Nachtdienst)"], ["TN", "TN (24 h)"], ["PLANQ", "PlanQ"]];
   const num = (id, v, step = "0.01") => `<input type="number" inputmode="decimal" step="${step}" data-s="${id}" value="${v ?? ""}">`;
   const chk = (id, v) => `<input type="checkbox" class="switch sm" data-s="${id}" ${v ? "checked" : ""}>`;
@@ -148,11 +151,11 @@ export function setupGehalt(ctx) {
         <div class="field"><span>Spalte</span>${sel("journalCol", sal.journalCol, (jl?.columns || []).map((c, i) => [i, c || "Spalte " + (i + 1)]))}</div>
       </div>
       <h3>Zulagen</h3>
-      <p class="info">Haken = wird berechnet. „SZ“ = zählt für Sonderzahlung, „ÜD“ = zählt für den Überstunden-Stundensatz, „frei“ = steuerfrei nach § 68 Abs. 1 EStG (bis ${eur(sal.taxParams.sfnMax)}/Monat). Betrag leer = Wert aus der Tabelle.</p>
+      <p class="info">Haken = wird berechnet. „SZ“ = zählt für Sonderzahlung, „ÜD“ = zählt für den Überstunden-Stundensatz, „frei“ = steuerfrei nach § 68 Abs. 1 EStG (bis ${eur(sal.taxParams.sfnMax)}/Monat), „PB“ = Pensionsbeitrag wird abgezogen, „steuerfrei ganz“ = z. B. Reisegebühren. Betrag leer = Wert aus der Tabelle.</p>
       <div class="list">${(sal.zulagen || []).map((z, i) => `<div class="zrow">
         <div class="ztop">${chk(`z.${i}.on`, z.on)}<b>${esc(z.label)}</b><span class="zval">${eur(G.zulageValue(tarif, sal, z))}</span></div>
         <div class="zopts">${sel(`z.${i}.type`, z.type, Object.entries(TYPES))}
-          <label>SZ ${chk(`z.${i}.sz`, z.sz)}</label><label>ÜD ${chk(`z.${i}.ud`, z.ud)}</label><label>frei ${chk(`z.${i}.sfn`, z.sfn)}</label>
+          <label>SZ ${chk(`z.${i}.sz`, z.sz)}</label><label>ÜD ${chk(`z.${i}.ud`, z.ud)}</label><label>frei ${chk(`z.${i}.sfn`, z.sfn)}</label><label>PB ${chk(`z.${i}.pb`, z.pb !== false)}</label><label>steuerfrei ganz ${chk(`z.${i}.stfrei`, z.stfrei)}</label>
           <label>Betrag <input type="number" step="0.01" data-s="o.${esc(z.id)}" value="${sal.overrides?.[z.id] ?? ""}" placeholder="Tabelle"></label></div>
       </div>`).join("") || `<div class="row"><div class="grow muted">Erst eine Gehaltstabelle importieren.</div></div>`}</div>
       <h3>Stundenmodell</h3>
@@ -179,11 +182,11 @@ export function setupGehalt(ctx) {
       </div>
       <h3>Sozialversicherung</h3><div class="list form">
         ${sal.dv === "vb" ? `<div class="field"><span>SV-Satz gesamt %</span>${num("sv.vbRate", sal.sv.vbRate)}</div>` : `
-        <div class="field"><span>Krankenversicherung %</span>${num("sv.kv", sal.sv.kv)}</div>
+        <div class="field"><span>KV/SV/WFB % (vom Gehalt + SZ-Zulagen)</span>${num("sv.kv", sal.sv.kv)}</div>
         <div class="field"><span>Pensionsbeitrag %</span>${num("sv.pbBezug", sal.sv.pbBezug)}</div>
         <div class="field"><span>Pensionsbeitrag von allen Bezügen (ab Jg. 1976)</span>${chk("sv.pbAll", sal.sv.pbAll !== false)}</div>
         ${sal.sv.pbAll === false ? `<div class="field"><span>Pensionsbeitrag Nebengebühren %</span>${num("sv.pbNG", sal.sv.pbNG)}</div>` : ""}
-        <div class="field"><span>Wohnbauförderung %</span>${num("sv.wbf", sal.sv.wbf)}</div>`}
+        <div class="field"><span>Wohnbauförderung % (falls getrennt)</span>${num("sv.wbf", sal.sv.wbf)}</div>`}
         <div class="field"><span>Höchstbeitragsgrundlage €</span>${num("sv.hbgl", sal.sv.hbgl)}</div>
       </div>
       <h3>Steuer – persönlich</h3><div class="list form">
@@ -193,7 +196,8 @@ export function setupGehalt(ctx) {
         <div class="field"><span>Alleinverdiener/-erzieher (Kinder)</span>${sel("t.avab", sal.tax.avab, [[0, "nein"], [1, "ja, 1 Kind"], [2, "ja, 2 Kinder"], [3, "ja, 3 Kinder"], [4, "ja, 4 Kinder"]])}</div>
         <div class="field"><span>Pendlerpauschale €/Monat</span>${num("t.pendlerMonth", sal.tax.pendlerMonth)}</div>
         <div class="field"><span>Pendlereuro €/Jahr</span>${num("t.pendlerEuroYear", sal.tax.pendlerEuroYear)}</div>
-        <div class="field"><span>Gewerkschaft</span><span>${sel("t.unionMode", sal.tax.unionMode, [["pct", "% vom Brutto"], ["eur", "€/Monat"]])} ${num("t.union", sal.tax.union)}</span></div>
+        <div class="field"><span>Gewerkschaft</span><span>${sel("t.unionMode", sal.tax.unionMode, [["pct", "% vom Gehalt"], ["eur", "€/Monat"]])} ${num("t.union", sal.tax.union)}</span></div>
+        <div class="field"><span>Zukunftssicherung § 3 (1) Z 15a €/Monat</span>${num("t.zukunft", sal.tax.zukunft)}</div>
         <div class="field"><span>Freibetrag lt. Finanzamt €/Monat</span>${num("t.freibetragMonth", sal.tax.freibetragMonth)}</div>
         <div class="field"><span>Sonstige Abzüge €/Monat</span>${num("t.otherMonth", sal.tax.otherMonth)}</div>
       </div>

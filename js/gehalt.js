@@ -3,7 +3,9 @@
 import { groupValue, isGroupList } from "./tarif.js";
 
 export const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const r2 = (x) => Math.round(x * 100) / 100;
+const r2 = (x) => Math.round(x * 100 + 1e-6) / 100;
+// Überstunden-Grundsatz wird in der Lohnverrechnung auf Cent abgeschnitten (2.690,70 / 173,2 = 15,535 → 15,53)
+const cut2 = (x) => Math.floor(x * 100 + 1e-6) / 100;
 
 // ---------- Feiertage Österreich ----------
 function easter(y) {
@@ -45,8 +47,8 @@ export const DEFAULT_SALARY = () => ({
   nightShiftMinH: 4, journalWindow: [22, 6],
   rates: { day: 50, night: 100, sun8: 100, sunAfter: 200, divisor: 173.2, nightFrom: 22, nightTo: 6 },
   payDelay: 2, szMonths: [3, 6, 9, 12], szFactor: 0.5,
-  sv: { kv: 4.1, pbBezug: 10.25, pbNG: 10.25, pbAll: true, wbf: 0.5, hbgl: 7410, capPB: true, vbRate: 18.12 },
-  tax: { kidsU18: 0, kidsO18: 0, fbShare: 100, avab: 0, pendlerMonth: 0, pendlerEuroYear: 0, unionMode: "pct", union: 0, freibetragMonth: 0, otherMonth: 0 },
+  sv: { kv: 4.85, pbBezug: 10.25, pbNG: 10.25, pbAll: true, wbf: 0, hbgl: 7410, capPB: true, vbRate: 18.12 },
+  tax: { kidsU18: 0, kidsO18: 0, fbShare: 100, avab: 0, pendlerMonth: 0, pendlerEuroYear: 0, unionMode: "pct", union: 0, zukunft: 0, freibetragMonth: 0, otherMonth: 0 },
   taxParams: {
     year: 2027, brackets: [[13846, 0], [22491, 20], [37285, 30], [71960, 40], [107236, 48], [1000000, 50], [1e12, 55]],
     vab: 508, szFree: 620, szRate: 6, szFreigrenze: 2100, sfnMax: 400, udMaxH: 10, udMax: 120,
@@ -83,7 +85,7 @@ export function defaultZulagen(tarif) {
     if (l === journalList(tarif)) continue;
     if (isGroupList(l, groups)) {
       const twelve = /12\s*x/i.test(l.title);
-      out.push({ id: "g:" + l.title, list: l.title, label: l.title.replace(/§.*$/, "").trim(), group: true, type: "monthly", on: true, sz: !twelve, ud: !twelve, sfn: false });
+      out.push({ id: "g:" + l.title, list: l.title, label: l.title.replace(/§.*$/, "").trim(), group: true, type: "monthly", on: true, sz: !twelve, ud: !twelve, sfn: twelve, pb: true, stfrei: false });
       continue;
     }
     for (const e of l.entries) {
@@ -93,10 +95,12 @@ export function defaultZulagen(tarif) {
       if (/je\s*Ü/i.test(L)) { type = "perOvertimeHour"; on = true; sfn = true; }
       else if (/sonn/i.test(L)) { type = "perPlanHourSunHol"; on = true; sfn = true; }
       else if (/wochenend|nachtdienstzulage/i.test(L)) { type = "perHourWeekendNight"; on = true; sfn = true; }
-      else if (/nachtdienstgeld/i.test(L)) { type = "perNightShift"; on = true; sfn = true; }
+      else if (/nachtdienstgeld/i.test(L)) { type = "perNightHour"; on = true; sfn = true; }
+      else if (/zeitgutschrift/i.test(L)) { type = "perNightShift"; sfn = true; }
       else if (/referenzbetrag/i.test(L)) { type = "none"; }
       else if (/gefahr/i.test(L)) { sfn = true; }
-      out.push({ id: "e:" + l.title + "|" + L, list: l.title, entry: L, label: L.replace(/\s*§.*$/, "").trim() || L, group: false, type, on, sz: false, ud: false, sfn });
+      const travel = /rgv|reise/i.test(L);
+      out.push({ id: "e:" + l.title + "|" + L, list: l.title, entry: L, label: L.replace(/\s*§.*$/, "").trim() || L, group: false, type, on, sz: false, ud: false, sfn, pb: !travel, stfrei: travel });
     }
   }
   return out;
@@ -116,8 +120,12 @@ export function fixed(tarif, sal) {
   const sumZ = monthly.reduce((a, z) => a + z.value, 0);
   const szBase = gehalt + daz + fz + monthly.filter((z) => z.sz).reduce((a, z) => a + z.value, 0);
   const udBase = gehalt + daz + fz + monthly.filter((z) => z.ud).reduce((a, z) => a + z.value, 0);
-  return { gehalt, daz, fz, monthly, total: gehalt + daz + fz + sumZ, szBase, udBase,
-    sfnMonthly: monthly.filter((z) => z.sfn).reduce((a, z) => a + z.value, 0) };
+  // Pensionsbeitrag: Gehalt + alle monatlichen Zulagen außer jenen ohne PB (z. B. Reisegebühren)
+  const pbBase = gehalt + daz + fz + monthly.filter((z) => z.pb !== false).reduce((a, z) => a + z.value, 0);
+  return { gehalt, daz, fz, monthly, total: gehalt + daz + fz + sumZ, szBase, udBase, pbBase,
+    kvBase: szBase,
+    taxFreeMonthly: monthly.filter((z) => z.stfrei).reduce((a, z) => a + z.value, 0),
+    sfnMonthly: monthly.filter((z) => z.sfn && !z.stfrei).reduce((a, z) => a + z.value, 0) };
 }
 
 // ---------- Stunden eines Dienstes (in Viertelstunden) ----------
@@ -134,14 +142,19 @@ function slicesFor(ds, startH, durH) {
 function evaluate(sl, ctx) {
   const { sal, tarif, udRate } = ctx, R = sal.rates;
   const res = { plan: 0, journal: 0, ud50: 0, ud100: 0, sun100: 0, sun200: 0, sunPlan: 0, weNight: 0,
-    money: { udGrund: 0, ud50: 0, ud100: 0, sun100: 0, sun200: 0, journal: 0, sunPlanZ: 0, weNightZ: 0, nightShiftZ: 0, udHourZ: 0 }, nightH: 0 };
+    money: { udGrund: 0, ud50: 0, ud100: 0, sun100: 0, sun200: 0, journal: 0, sunPlanZ: 0, weNightZ: 0, nightShiftZ: 0, udHourZ: 0, nightHourZ: 0 }, nightH: 0, nightPJ: 0 };
+  // Stundensätze wie am Bezugszettel: auf Cent gerundet (z. B. 15,53 → 50 %: 23,30, 100 %: 31,06)
+  const zs = (p) => r2(udRate * (1 + p / 100)) - udRate;
+  const z50 = zs(R.day), z100 = zs(R.night), zS8 = zs(R.sun8), zSA = zs(R.sunAfter);
   const sunCount = {}; let jIdx = 0;
+  const zNH = activeZ(tarif, sal, "perNightHour");
   const zSun = activeZ(tarif, sal, "perPlanHourSunHol"), zWE = activeZ(tarif, sal, "perHourWeekendNight"), zUD = activeZ(tarif, sal, "perOvertimeHour");
   const sumV = (a) => a.reduce((s, z) => s + z.value, 0);
   for (const s of sl) {
     const q = 0.25, sunhol = isSunHol(s.ds), night = inWin(s.h, R.nightFrom, R.nightTo);
     const dow = s.t.getDay(), weekend = dow === 0 || dow === 6 || (sal.weNight.holidays && isHoliday(s.ds));
     if (inWin(s.h, sal.weNight.nightFrom, sal.weNight.nightTo)) res.nightH += q;
+    if (night && (s.type === "plan" || s.type === "journal")) { res.nightPJ += q; res.money.nightHourZ += q * sumV(zNH); }
     if ((weekend || inWin(s.h, sal.weNight.nightFrom, sal.weNight.nightTo)) && sal.weNight[s.type]) { res.weNight += q; res.money.weNightZ += q * sumV(zWE); }
     if (s.type === "plan") {
       res.plan += q;
@@ -153,10 +166,10 @@ function evaluate(sl, ctx) {
       res.money.udGrund += q * udRate; res.money.udHourZ += q * sumV(zUD);
       if (sunhol) {
         sunCount[s.ds] = (sunCount[s.ds] || 0) + 1;
-        if (sunCount[s.ds] <= 32) { res.sun100 += q; res.money.sun100 += q * udRate * R.sun8 / 100; }
-        else { res.sun200 += q; res.money.sun200 += q * udRate * R.sunAfter / 100; }
-      } else if (night) { res.ud100 += q; res.money.ud100 += q * udRate * R.night / 100; }
-      else { res.ud50 += q; res.money.ud50 += q * udRate * R.day / 100; }
+        if (sunCount[s.ds] <= 32) { res.sun100 += q; res.money.sun100 += q * zS8; }
+        else { res.sun200 += q; res.money.sun200 += q * zSA; }
+      } else if (night) { res.ud100 += q; res.money.ud100 += q * z100; }
+      else { res.ud50 += q; res.money.ud50 += q * z50; }
     }
   }
   return res;
@@ -190,17 +203,17 @@ export function manualResult(ds, m, ctx) {
   return evaluate(sl, ctx);
 }
 function addRes(acc, r, f = 1) {
-  for (const k of ["plan", "journal", "ud50", "ud100", "sun100", "sun200", "sunPlan", "weNight"]) acc[k] += r[k] * f;
+  for (const k of ["plan", "journal", "ud50", "ud100", "sun100", "sun200", "sunPlan", "weNight", "nightPJ"]) acc[k] += (r[k] || 0) * f;
   for (const k in r.money) acc.money[k] = (acc.money[k] || 0) + r.money[k] * f;
 }
-export const emptyAcc = () => ({ plan: 0, journal: 0, ud50: 0, ud100: 0, sun100: 0, sun200: 0, sunPlan: 0, weNight: 0, urlaub: 0, krank: 0, nightShifts: 0, money: {} });
+export const emptyAcc = () => ({ nightPJ: 0, plan: 0, journal: 0, ud50: 0, ud100: 0, sun100: 0, sun200: 0, sunPlan: 0, weNight: 0, urlaub: 0, krank: 0, nightShifts: 0, money: {} });
 
 /**
  * Leistungsmonat: Stunden und variable Bezüge.
  * days: [{ ds, entries: [{code, overtime}], sick: bool, edit: {noMdl, manual:[]}}]
  */
 export function workMonth(days, tarif, sal, SHIFTS) {
-  const udRate = fixed(tarif, sal).udBase / sal.rates.divisor;
+  const udRate = cut2(fixed(tarif, sal).udBase / sal.rates.divisor);
   const ctx = { tarif, sal, udRate };
   const acc = emptyAcc(); acc.udRate = udRate;
   const zNight = activeZ(tarif, sal, "perNightShift").reduce((a, z) => a + z.value, 0);
@@ -229,7 +242,8 @@ export function workMonth(days, tarif, sal, SHIFTS) {
   acc.sfn = (m.ud100 || 0) + (m.sun100 || 0) + (m.sun200 || 0) + (m.sunPlanZ || 0)
     + ((sal.zulagen || []).some((z) => z.on && z.sfn && z.type === "perHourWeekendNight") ? (m.weNightZ || 0) : 0)
     + ((sal.zulagen || []).some((z) => z.on && z.sfn && z.type === "perNightShift") ? (m.nightShiftZ || 0) : 0)
-    + ((sal.zulagen || []).some((z) => z.on && z.sfn && z.type === "perOvertimeHour") ? (m.udHourZ || 0) : 0);
+    + ((sal.zulagen || []).some((z) => z.on && z.sfn && z.type === "perOvertimeHour") ? (m.udHourZ || 0) : 0)
+    + ((sal.zulagen || []).some((z) => z.on && z.sfn && z.type === "perNightHour") ? (m.nightHourZ || 0) : 0);
   acc.anspruch = (m.udGrund || 0) + (m.ud50 || 0) + (m.ud100 || 0) + (m.sun100 || 0) + (m.sun200 || 0) + (m.journal || 0);
   return acc;
 }
@@ -258,18 +272,20 @@ export function payslip(payMonth, work, tarif, sal, szYearCount = 4) {
   if (sal.dv === "vb") {
     sv = Math.min(gross, S.hbgl) * S.vbRate / 100;
   } else {
-    const kv = Math.min(gross, S.hbgl) * S.kv / 100;
+    // KV/SV/WFB vom Monatsbezug (Gehalt + ruhegenussfähige Zulagen), nicht von Nebengebühren
+    const kv = Math.min(F.kvBase, S.hbgl) * S.kv / 100;
     let pb;
     if (S.pbAll !== false) {
-      // ab Jahrgang 1976 (harmonisiert): alle Bezüge bis zur Höchstbeitragsgrundlage
-      pb = (S.capPB ? Math.min(gross, S.hbgl) : gross) * S.pbBezug / 100;
+      // ab Jahrgang 1976: Pensionsbeitrag von Monatsbezug, monatlichen Nebengebühren und allen variablen Bezügen
+      const b = F.pbBase + variable;
+      pb = (S.capPB ? Math.min(b, S.hbgl) : b) * S.pbBezug / 100;
     } else {
       // ältere Jahrgänge: Monatsbezug + anspruchsbegründende Nebengebühren mit eigenen Sätzen
       let b1 = F.szBase, b2 = work ? work.anspruch : 0;
       if (S.capPB) { const over = Math.max(0, b1 + b2 - S.hbgl); b2 = Math.max(0, b2 - over); }
       pb = b1 * S.pbBezug / 100 + b2 * S.pbNG / 100;
     }
-    const wbf = Math.min(gross, S.hbgl) * S.wbf / 100;
+    const wbf = Math.min(F.kvBase, S.hbgl) * S.wbf / 100;
     sv = kv + pb + wbf;
     var svParts = { kv, pb, wbf };
   }
@@ -277,8 +293,9 @@ export function payslip(payMonth, work, tarif, sal, szYearCount = 4) {
   // Steuerfreie Teile (§ 68 EStG)
   const free2 = work && work.ud50 > 0 ? Math.min(T.udMax, work.zuschlag50 * Math.min(1, T.udMaxH / work.ud50)) : 0;
   const free1 = Math.min(T.sfnMax, (work ? work.sfn : 0) + F.sfnMonthly);
-  const union = X.unionMode === "pct" ? gross * X.union / 100 : +X.union;
-  const bmgl = Math.max(0, gross - sv - free1 - free2 - X.pendlerMonth - X.freibetragMonth - union);
+  const union = X.unionMode === "pct" ? F.kvBase * X.union / 100 : +X.union;
+  const zs = +X.zukunft || 0; // Zukunftssicherung § 3 Abs. 1 Z 15a (vom Netto, steuerfrei)
+  const bmgl = Math.max(0, gross - F.taxFreeMonthly - sv - free1 - free2 - X.pendlerMonth - X.freibetragMonth - union - zs);
   const avab = X.avab >= 1 ? (X.avab === 1 ? T.avab1 : T.avab2 + (X.avab - 2) * T.avabMore) : 0;
   const fb = (X.kidsU18 * T.fbU18 + X.kidsO18 * T.fbO18) * X.fbShare / 100;
   const lstYear = tarifTax(bmgl * 12, T.brackets) - T.vab - avab - X.pendlerEuroYear;
@@ -289,20 +306,21 @@ export function payslip(payMonth, work, tarif, sal, szYearCount = 4) {
     const base = sz - svSZ, yearBase = base * szYearCount;
     if (yearBase > T.szFreigrenze) lstSZ = Math.max(0, base - T.szFree / szYearCount) * T.szRate / 100;
   }
-  const net = gross + sz - sv - svSZ - lst - lstSZ - union - X.otherMonth;
+  const net = gross + sz - sv - svSZ - lst - lstSZ - union - zs - X.otherMonth;
   return { F, variable, gross: r2(gross), sz: r2(sz), sv: r2(sv), svParts, svSZ: r2(svSZ), free1: r2(free1), free2: r2(free2),
-    union: r2(union), bmgl: r2(bmgl), lst: r2(lst), lstSZ: r2(lstSZ), other: X.otherMonth, net: r2(net), brutto: r2(gross + sz) };
+    union: r2(union), zs: r2(zs), bmgl: r2(bmgl), lst: r2(lst), lstSZ: r2(lstSZ), other: X.otherMonth, net: r2(net), brutto: r2(gross + sz) };
 }
 
 /** Abgleich-Rechner: Beträge für eingegebene Stunden */
 export function calcManual(inp, tarif, sal) {
-  const udRate = fixed(tarif, sal).udBase / sal.rates.divisor, R = sal.rates;
+  const udRate = cut2(fixed(tarif, sal).udBase / sal.rates.divisor), R = sal.rates;
   const v = (k) => +inp[k] || 0;
+  const hr = (p) => r2(udRate * (1 + p / 100));
   const lines = [
-    ["Überstunden Mo–Sa 06–22 (Grund + 50 %)", v("ud50") * udRate * (1 + R.day / 100)],
-    ["Überstunden Mo–Sa 22–06 (Grund + 100 %)", v("ud100") * udRate * (1 + R.night / 100)],
-    ["Sonn-/Feiertag bis 8. Stunde (Grund + 100 %)", v("sun100") * udRate * (1 + R.sun8 / 100)],
-    ["Sonn-/Feiertag ab 9. Stunde (Grund + 200 %)", v("sun200") * udRate * (1 + R.sunAfter / 100)],
+    ["Überstunden Mo–Sa 06–22 (Grund + 50 %)", v("ud50") * hr(R.day)],
+    ["Überstunden Mo–Sa 22–06 (Grund + 100 %)", v("ud100") * hr(R.night)],
+    ["Sonn-/Feiertag bis 8. Stunde (Grund + 100 %)", v("sun100") * hr(R.sun8)],
+    ["Sonn-/Feiertag ab 9. Stunde (Grund + 200 %)", v("sun200") * hr(R.sunAfter)],
     ["Journal Werktag, 1.–6. Std.", v("jwt1") * journalRate(tarif, sal, false, false)],
     ["Journal Werktag, ab 6. Std.", v("jwt6") * journalRate(tarif, sal, false, true)],
     ["Journal Sonn-/Feiertag, 1.–6. Std.", v("jso1") * journalRate(tarif, sal, true, false)],
