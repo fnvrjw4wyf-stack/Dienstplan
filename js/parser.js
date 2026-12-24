@@ -1,7 +1,9 @@
 // Dienstplan-Parser: liest die Tabellenstruktur aus den Textpositionen eines PDFs.
 // Läuft komplett lokal; bekommt nur Textstücke mit Koordinaten (y wächst nach unten).
 
-const WEEKDAY_RE = /^(Mo|Di|Mi|Do|Fr|Sa|So)\.?$/;
+// Wochentag, optional mit Tageszahl: "Fr.", "Fr. 1.", "Fr 1"
+const WEEKDAY_RE = /^(Mo|Di|Mi|Do|Fr|Sa|So)\.?(?:\s*(\d{1,2})\.?)?$/;
+const DAYNUM_RE = /^(\d{1,2})\.?$/;
 const WD_INDEX = { So: 0, Mo: 1, Di: 2, Mi: 3, Do: 4, Fr: 5, Sa: 6 };
 const COL3_LABELS = new Set(["JD", "WE Std.", "DA", "Freie Tage", "geplant"]);
 const ROW_LABELS = { "PD": "pd", "MDL": "mdl", "Anm.": "anm", "Anm": "anm" };
@@ -47,7 +49,7 @@ export function parsePages(pages) {
   let weekdays = null;
   const allText = [];
   // Bleiben über Seitengrenzen erhalten: ein Personen-Block kann auf der nächsten Seite weitergehen
-  let current = null, cols = null, col3Start = null;
+  let current = null, cols = null, col3Start = null, dayNums = null;
 
   for (const page of pages) {
     const items = page.items.map((i) => ({ ...i, s: (i.s || "").trim() })).filter((i) => i.s);
@@ -59,13 +61,25 @@ export function parsePages(pages) {
     if (col3.length) col3Start = Math.min(...col3) - 2;
 
     for (const row of rows) {
-      const dayItems = row.items.filter((i) => WEEKDAY_RE.test(i.s));
+      let dayItems = row.items.filter((i) => WEEKDAY_RE.test(i.s));
       if (dayItems.length >= 7) {
+        // Tageszahl als eigenes Textstück direkt rechts vom Wochentag? Dann beide zu einer Spalte zusammenfassen
+        const nums = [];
+        dayItems = dayItems.map((d) => {
+          const m = d.s.match(WEEKDAY_RE);
+          if (m[2]) { nums.push(+m[2]); return d; }
+          const n = row.items.find((i) => DAYNUM_RE.test(i.s) && i.x >= d.x + d.w - 1 && i.x <= d.x + d.w + 15);
+          if (n) { nums.push(+n.s.replace(".", "")); return { ...d, w: n.x + n.w - d.x, s: m[1] }; }
+          nums.push(null); return d;
+        });
         // Kopfzeile eines Personen-Blocks
         const centers = dayItems.map(cx);
         const colW = median(centers.slice(1).map((c, k) => c - centers[k]));
         cols = { centers, colW, left: centers[0] - colW / 2 };
-        if (!weekdays) weekdays = dayItems.map((i) => WD_INDEX[i.s.replace(".", "")]);
+        if (!weekdays) {
+          weekdays = dayItems.map((i) => WD_INDEX[i.s.match(WEEKDAY_RE)[1]]);
+          if (nums.filter((n) => n != null).length >= 7) dayNums = nums;
+        }
         const left = row.items.filter((i) => cx(i) < cols.left);
         let nameItems, rankItems;
         if (col3Start !== null) {
@@ -104,7 +118,7 @@ export function parsePages(pages) {
       }
     }
   }
-  return { people, weekdays: weekdays || [], monthGuess: guessMonth(allText.join(" ")) };
+  return { people, weekdays: weekdays || [], dayNums, monthGuess: guessMonth(allText.join(" ")) };
 }
 
 export function guessMonth(text) {
@@ -119,17 +133,19 @@ export function guessMonth(text) {
 export const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** Ordnet die Spalten echten Daten zu. Der 1. des Monats ist die erste Spalte mit passendem Wochentag. */
-export function columnDates(weekdays, year, month) {
+export function columnDates(weekdays, year, month, dayNums = null) {
   const first = new Date(year, month - 1, 1, 12);
-  let idx = weekdays.slice(0, 7).indexOf(first.getDay());
+  // Stehen Tageszahlen in der Kopfzeile, ist die Spalte mit "1" der Monatserste
+  let idx = dayNums ? dayNums.slice(0, 8).indexOf(1) : -1;
+  if (idx < 0) idx = weekdays.slice(0, 7).indexOf(first.getDay());
   if (idx < 0) idx = 0;
   const dates = weekdays.map((_, k) => { const d = new Date(first); d.setDate(1 + k - idx); return d; });
-  const mismatches = dates.filter((d, k) => d.getDay() !== weekdays[k]).length;
+  const mismatches = dates.filter((d, k) => d.getDay() !== weekdays[k] || (dayNums?.[k] != null && d.getDate() !== dayNums[k])).length;
   return { dates: dates.map(iso), mismatches };
 }
 
 export function buildPlan(parsed, year, month, fileName = "") {
-  const { dates, mismatches } = columnDates(parsed.weekdays, year, month);
+  const { dates, mismatches } = columnDates(parsed.weekdays, year, month, parsed.dayNums);
   const people = parsed.people.map((p) => {
     const days = {};
     for (const [k, v] of Object.entries(p.cols)) if (dates[k]) days[dates[k]] = v;
@@ -155,6 +171,7 @@ export const SHIFTS = {
 
 // Zusätze, die angezeigt werden, egal in welcher Zeile des Personen-Blocks sie stehen
 export const IMPORTANT_NOTES = ["Springer"];
+const NOTE_RE = { Springer: /\bspring(er)?\b/i };
 
 const BASE = { T: "T", N: "N", TN: "TN", INTER: "INTER", PLANQ: "PLANQ", T8: "T8" };
 
@@ -191,8 +208,7 @@ export function entriesFor(day) {
   if (anm && anm.code === "U" && !out.some((e) => e.code === "U" || e.code === "T8")) out.push({ ...anm, overtime: false });
   let note = anm && anm.code !== "U" ? anm.raw : null;
   // Wichtige Zusätze, die auch in anderen Zeilen des Blocks stehen können
-  const extra = IMPORTANT_NOTES.filter((w) => new RegExp(`\\b${w}\\b`, "i").test(day.x || "")
-    && !new RegExp(`\\b${w}\\b`, "i").test([day.pd, day.mdl, day.anm].join(" ")));
+  const extra = IMPORTANT_NOTES.filter((w) => NOTE_RE[w].test(day.x || "") && !NOTE_RE[w].test([day.pd, day.mdl, day.anm].join(" ")));
   if (extra.length) note = [note, ...extra].filter(Boolean).join(" · ");
   if (note) {
     // An den (ersten) echten Dienst des Tages hängen; sonst bleibt es eine Tagesanmerkung
