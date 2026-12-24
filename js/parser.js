@@ -26,6 +26,21 @@ function groupRows(items) {
     if (r && Math.abs(r.y - it.y) <= tol) { r.items.push(it); }
     else rows.push({ y: it.y, items: [it] });
   }
+  // Excel verkleinert lange Einträge ("an Zellgröße anpassen"); senkrecht zentriert liegen sie dann etwas
+  // höher oder tiefer. Zeilen, die viel enger beieinander liegen als der übliche Zeilenabstand, zusammenführen.
+  const gaps = rows.slice(1).map((r, k) => r.y - rows[k].y).filter((g) => g > tol);
+  const pitch = median(gaps);
+  if (pitch > 0) {
+    const merged = [];
+    for (const r of rows) {
+      const last = merged[merged.length - 1];
+      if (last && r.y - last.y0 < pitch * 0.45) { last.items.push(...r.items); }
+      else merged.push({ y: r.y, y0: r.y, items: [...r.items] });
+    }
+    // Zeilen-y = häufigster Wert (die normal große Schrift)
+    merged.forEach((m) => { const c = {}; m.items.forEach((i) => { const k = Math.round(i.y); c[k] = (c[k] || 0) + 1; }); m.y = +Object.keys(c).sort((a, b) => c[b] - c[a])[0]; });
+    rows.length = 0; rows.push(...merged);
+  }
   rows.forEach((r) => r.items.sort((a, b) => a.x - b.x));
   return rows;
 }
@@ -40,22 +55,91 @@ function joinItems(items) {
   return out.replace(/\s+/g, " ").trim();
 }
 
+// pdf.js fasst nebeneinanderliegende Texte manchmal zu einem Stück zusammen ("Fr. 15. Sa. 16.").
+// Solche Stücke wieder aufteilen; die Position wird anteilig nach Zeichen geschätzt.
+function splitPiece(it, parts) {
+  const L = it.s.length || 1;
+  return parts.map(({ text, index }) => ({ ...it, s: text, x: it.x + it.w * index / L, w: it.w * text.length / L }));
+}
+function splitWeekdays(it) {
+  const ms = [...it.s.matchAll(/(Mo|Di|Mi|Do|Fr|Sa|So)\.?(?:\s*\d{1,2}\.?)?/g)];
+  if (ms.length < 2 || ms.map((m) => m[0]).join("").replace(/\s/g, "") !== it.s.replace(/\s/g, "")) return [it];
+  return splitPiece(it, ms.map((m) => ({ text: m[0].trim(), index: m.index })));
+}
+function splitWide(it, colW) {
+  if (it.w < colW * 1.5 || !/\s/.test(it.s)) return [it];
+  const parts = [...it.s.matchAll(/\S+/g)].map((m) => ({ text: m[0], index: m.index }));
+  return splitPiece(it, parts);
+}
+
 /**
  * pages: [{ items: [{s, x, y, w, h}] }]
  * Ergebnis: { people: [{name, rank, cols: {colIndex: {pd, mdl, anm}}}], weekdays: [0..6 je Spalte], monthGuess }
  */
+// Texte in den linken Info-Spalten, die sicher kein Name sind
+const LEFT_LABELS = new Set(["pd erbracht", "mdl", "nd", "rest pd", "24er", "ja", "nein", "jd", "we std.", "da", "freie tage",
+  "geplant", "freie we", "pd", "anm.", "anm", "ueb", "uEB".toLowerCase()]);
+const nameLike = (s) => /[A-Za-zÄÖÜäöüß]{2,}/.test(s) && !LEFT_LABELS.has(s.toLowerCase()) && !ROW_LABELS[s];
+
 export function parsePages(pages) {
   const people = [];
-  let weekdays = null;
+  let weekdays = null, dayNums = null, col3Start = null;
   const allText = [];
-  // Bleiben über Seitengrenzen erhalten: ein Personen-Block kann auf der nächsten Seite weitergehen
-  let current = null, cols = null, col3Start = null, dayNums = null;
+  let current = null;   // zuletzt erkannte Person (für Fortsetzungen auf der nächsten Seite)
+  let block = null;     // { head: {cols, left}, rows: [] } – Kopfzeile bis zur nächsten Kopfzeile
 
+  const splitLeft = (left) => {
+    if (col3Start !== null) return [left.filter((i) => cx(i) < col3Start), left.filter((i) => cx(i) >= col3Start)];
+    return [left.slice(0, 2), left.slice(2)];
+  };
+  function flush() {
+    if (!block) return;
+    const { head, rows } = block;
+    let person = null;
+    if (head) {
+      const [nameItems, rest] = splitLeft(head.left);
+      let name = nameItems.map((i) => i.s).join(" ").replace(/\s+/g, " ").trim();
+      let rank = rest.slice(0, 1).map((i) => i.s).join(" "), info = joinItems(rest.slice(1));
+      if (!name) {
+        // Name steht nicht in der Kopfzeile (z. B. verbundene Zelle über mehrere Zeilen): im Block suchen
+        for (const r of rows) {
+          const [n] = splitLeft(r.items.filter((i) => cx(i) < head.cols.left));
+          const cand = n.filter((i) => nameLike(i.s));
+          if (cand.length) { name = cand.map((i) => i.s).join(" ").replace(/\s+/g, " ").trim(); break; }
+        }
+      }
+      if (name) { person = { name, rank, info, cols: {} }; people.push(person); current = person; }
+    }
+    if (!person) person = current;            // Fortsetzung der vorigen Person (z. B. neue Seite)
+    if (!person || !block.cols) { block = null; return; }
+    const cols = block.cols;
+    for (const row of rows) {
+      const left = row.items.filter((i) => cx(i) < cols.left);
+      const label = left.length ? left[left.length - 1].s : "";
+      // PD/MDL/Anm. getrennt; alle anderen Zeilen des Blocks als Zusatztext "x" (z. B. für "Springer")
+      const kind = ROW_LABELS[label] || "x";
+      const byCol = {};
+      for (const it of row.items.flatMap((i) => (cx(i) >= cols.left ? splitWide(i, cols.colW) : [i]))) {
+        if (cx(it) < cols.left) continue;
+        let best = 0, bd = Infinity;
+        cols.centers.forEach((c, k) => { const d = Math.abs(c - cx(it)); if (d < bd) { bd = d; best = k; } });
+        (byCol[best] ||= []).push(it);
+      }
+      for (const [k, its] of Object.entries(byCol)) {
+        const txt = joinItems(its);
+        if (!txt) continue;
+        const cell = (person.cols[k] ||= {});
+        cell[kind] = kind === "x" && cell.x ? cell.x + " " + txt : (kind !== "x" && cell[kind] ? cell[kind] + " " + txt : txt);
+      }
+    }
+    block = null;
+  }
+
+  let lastCols = null;
   for (const page of pages) {
-    const items = page.items.map((i) => ({ ...i, s: (i.s || "").trim() })).filter((i) => i.s);
+    const items = page.items.map((i) => ({ ...i, s: (i.s || "").trim() })).filter((i) => i.s).flatMap(splitWeekdays);
     items.forEach((i) => allText.push(i.s));
     const rows = groupRows(items);
-
     // x-Beginn der 3. Info-Spalte (Dienstgrad / JD / WE Std. ...) -> trennt Name vom Rest
     const col3 = items.filter((i) => COL3_LABELS.has(i.s)).map((i) => i.x);
     if (col3.length) col3Start = Math.min(...col3) - 2;
@@ -72,52 +156,23 @@ export function parsePages(pages) {
           if (n) { nums.push(+n.s.replace(".", "")); return { ...d, w: n.x + n.w - d.x, s: m[1] }; }
           nums.push(null); return d;
         });
-        // Kopfzeile eines Personen-Blocks
         const centers = dayItems.map(cx);
         const colW = median(centers.slice(1).map((c, k) => c - centers[k]));
-        cols = { centers, colW, left: centers[0] - colW / 2 };
+        const cols = { centers, colW, left: centers[0] - colW / 2 };
         if (!weekdays) {
           weekdays = dayItems.map((i) => WD_INDEX[i.s.match(WEEKDAY_RE)[1]]);
           if (nums.filter((n) => n != null).length >= 7) dayNums = nums;
         }
-        const left = row.items.filter((i) => cx(i) < cols.left);
-        let nameItems, rankItems;
-        if (col3Start !== null) {
-          nameItems = left.filter((i) => cx(i) < col3Start);
-          rankItems = left.filter((i) => cx(i) >= col3Start).slice(0, 1);
-        } else {
-          nameItems = left.slice(0, 2); rankItems = left.slice(2, 3);
-        }
-        // Alles rechts vom Dienstgrad in der Kopfzeile (dort steht z. B. "uEB" oder ein Kennzeichen)
-        const infoItems = left.filter((i) => !nameItems.includes(i) && !rankItems.includes(i));
-        const name = nameItems.map((i) => i.s).join(" ").replace(/\s+/g, " ").trim();
-        // Kopfzeile ohne Namen (z. B. wiederholte Überschrift auf einer neuen Seite): nur Spalten übernehmen
-        if (!name) continue;
-        current = { name: name || `Unbekannt ${people.length + 1}`, rank: rankItems.map((i) => i.s).join(" "),
-          info: joinItems(infoItems), cols: {} };
-        people.push(current);
+        flush();
+        block = { head: { cols, left: row.items.filter((i) => cx(i) < cols.left) }, cols, rows: [] };
+        lastCols = cols;
         continue;
       }
-      if (!current || !cols) continue;
-      const left = row.items.filter((i) => cx(i) < cols.left);
-      const label = left.length ? left[left.length - 1].s : "";
-      // PD/MDL/Anm. getrennt; alle anderen Zeilen des Blocks als Zusatztext "x" (z. B. für "Springer")
-      const kind = ROW_LABELS[label] || "x";
-      const byCol = {};
-      for (const it of row.items) {
-        if (cx(it) < cols.left) continue;
-        let best = 0, bd = Infinity;
-        cols.centers.forEach((c, k) => { const d = Math.abs(c - cx(it)); if (d < bd) { bd = d; best = k; } });
-        (byCol[best] ||= []).push(it);
-      }
-      for (const [k, its] of Object.entries(byCol)) {
-        const txt = joinItems(its);
-        if (!txt) continue;
-        const cell = (current.cols[k] ||= {});
-        cell[kind] = kind === "x" && cell.x ? cell.x + " " + txt : txt;
-      }
+      if (!block) { if (!lastCols) continue; block = { head: null, cols: lastCols, rows: [] }; }
+      block.rows.push(row);
     }
   }
+  flush();
   return { people, weekdays: weekdays || [], dayNums, monthGuess: guessMonth(allText.join(" ")) };
 }
 
