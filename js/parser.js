@@ -6,7 +6,7 @@ const WEEKDAY_RE = /^(Mo|Di|Mi|Do|Fr|Sa|So)\.?(?:\s*(\d{1,2})\.?)?$/;
 const DAYNUM_RE = /^(\d{1,2})\.?$/;
 const WD_INDEX = { So: 0, Mo: 1, Di: 2, Mi: 3, Do: 4, Fr: 5, Sa: 6 };
 const COL3_LABELS = new Set(["JD", "WE Std.", "DA", "Freie Tage", "geplant"]);
-const ROW_LABELS = { "PD": "pd", "MDL": "mdl", "Anm.": "anm", "Anm": "anm" };
+const ROW_LABELS = { "PD": "pd", "MDL": "mdl", "Anm.": "anm", "Anm": "anm", "FreiVerm": "x", "FreiVerm.": "x" };
 
 const MONTHS = {
   "jänner": 1, "januar": 1, "jan": 1, "feber": 2, "februar": 2, "feb": 2, "märz": 3, "maerz": 3, "mär": 3,
@@ -79,7 +79,26 @@ function splitWide(it, colW) {
 // Texte in den linken Info-Spalten, die sicher kein Name sind
 const LEFT_LABELS = new Set(["pd erbracht", "mdl", "nd", "rest pd", "24er", "ja", "nein", "jd", "we std.", "da", "freie tage",
   "geplant", "freie we", "pd", "anm.", "anm", "ueb", "uEB".toLowerCase()]);
-const nameLike = (s) => /[A-Za-zÄÖÜäöüß]{2,}/.test(s) && !LEFT_LABELS.has(s.toLowerCase()) && !ROW_LABELS[s];
+const nameLike = (s) => /^[\p{L}][\p{L}\-' .]+$/u.test(s) && !LEFT_LABELS.has(s.toLowerCase()) && !ROW_LABELS[s];
+
+// Spaltenmitten der linken Info-Spalten aus den beschrifteten Zeilen (PD/MDL/Anm. ...) einer Seite
+function infoColumns(rows, calLeft) {
+  const xs = [];
+  for (const r of rows) {
+    const left = r.items.filter((i) => cx(i) < calLeft);
+    if (!left.length || !ROW_LABELS[left[left.length - 1].s]) continue;
+    left.forEach((i) => xs.push(cx(i)));
+  }
+  xs.sort((a, b) => a - b);
+  const groups = [];
+  for (const x of xs) {
+    const g = groups[groups.length - 1];
+    if (g && x - g[g.length - 1] < 12) g.push(x); else groups.push([x]);
+  }
+  // nur Spalten, die in mehreren Zeilen vorkommen
+  const centers = groups.filter((g) => g.length >= 3).map((g) => g.reduce((a, b) => a + b, 0) / g.length);
+  return centers.length >= 3 ? centers : null;
+}
 
 export function parsePages(pages) {
   const people = [];
@@ -88,7 +107,13 @@ export function parsePages(pages) {
   let current = null;   // zuletzt erkannte Person (für Fortsetzungen auf der nächsten Seite)
   let block = null;     // { head: {cols, left}, rows: [] } – Kopfzeile bis zur nächsten Kopfzeile
 
+  let infoCols = null;
   const splitLeft = (left) => {
+    if (infoCols) {
+      // Spalte 1+2 = Nachname/Vorname, Spalte 3 = Dienstgrad, rechts davon Zusatzinfo (z. B. "uEB")
+      const idx = (i) => { let b = 0, bd = Infinity; infoCols.forEach((c, k) => { const d = Math.abs(c - cx(i)); if (d < bd) { bd = d; b = k; } }); return b; };
+      return [left.filter((i) => idx(i) <= 1), left.filter((i) => idx(i) >= 2)];
+    }
     if (col3Start !== null) return [left.filter((i) => cx(i) < col3Start), left.filter((i) => cx(i) >= col3Start)];
     return [left.slice(0, 2), left.slice(2)];
   };
@@ -116,6 +141,8 @@ export function parsePages(pages) {
     for (const row of rows) {
       const left = row.items.filter((i) => cx(i) < cols.left);
       const label = left.length ? left[left.length - 1].s : "";
+      // Fortsetzung am Seitenanfang: nur beschriftete Zeilen (Seitenkopf wie "Stände", "Datum" ignorieren)
+      if (!head && !ROW_LABELS[label]) continue;
       // PD/MDL/Anm. getrennt; alle anderen Zeilen des Blocks als Zusatztext "x" (z. B. für "Springer")
       const kind = ROW_LABELS[label] || "x";
       const byCol = {};
@@ -143,6 +170,15 @@ export function parsePages(pages) {
     // x-Beginn der 3. Info-Spalte (Dienstgrad / JD / WE Std. ...) -> trennt Name vom Rest
     const col3 = items.filter((i) => COL3_LABELS.has(i.s)).map((i) => i.x);
     if (col3.length) col3Start = Math.min(...col3) - 2;
+    // Linke Info-Spalten aus dem Raster bestimmen (robuster als feste Beschriftungen)
+    const firstHead = rows.find((r) => r.items.filter((i) => WEEKDAY_RE.test(i.s)).length >= 7);
+    if (firstHead) {
+      const d = firstHead.items.filter((i) => WEEKDAY_RE.test(i.s)).map(cx);
+      const ic = infoColumns(rows, d[0] - (d[1] - d[0]) / 2);
+      if (ic) infoCols = ic;
+    }
+    // Neue Seite: alles bis zur ersten Kopfzeile gehört (falls beschriftet) zur vorigen Person
+    flush();
 
     for (const row of rows) {
       let dayItems = row.items.filter((i) => WEEKDAY_RE.test(i.s));
